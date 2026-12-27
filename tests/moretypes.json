@@ -284,6 +284,146 @@
   "why": "TS2322: Type '{ next: null; items: [1]; }' is not assignable to type 'T'."
  },
  {
+  "name": "no fields left record 1",
+  "types": "type T = Record<Exclude<\"a\", \"a\">, 1>",
+  "json": "\"x\"",
+  "match": true
+ },
+ {
+  "name": "no fields left record 2",
+  "types": "type T = Record<Exclude<\"a\", \"a\">, 1>",
+  "json": "{\"b\":1}",
+  "match": true
+ },
+ {
+  "name": "no fields left record 3",
+  "types": "type T = Record<Exclude<\"a\", \"a\">, 1>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'T'."
+ },
+ {
+  "name": "no fields left pick 1",
+  "types": "type T = Pick<{ a: 1 }, Exclude<\"a\", \"a\">>",
+  "json": "\"x\"",
+  "match": true
+ },
+ {
+  "name": "no fields left pick 2",
+  "types": "type T = Pick<{ a: 1 }, Exclude<\"a\", \"a\">>",
+  "json": "{\"b\":1}",
+  "match": true
+ },
+ {
+  "name": "no fields left pick 3",
+  "types": "type T = Pick<{ a: 1 }, Exclude<\"a\", \"a\">>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'T'."
+ },
+ {
+  "name": "no fields left omit 1",
+  "types": "type T = Omit<{ a: 1 }, keyof { a: 1 }>",
+  "json": "\"x\"",
+  "match": true
+ },
+ {
+  "name": "no fields left omit 2",
+  "types": "type T = Omit<{ a: 1 }, keyof { a: 1 }>",
+  "json": "{\"b\":1}",
+  "match": true
+ },
+ {
+  "name": "no fields left omit 3",
+  "types": "type T = Omit<{ a: 1 }, keyof { a: 1 }>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'T'."
+ },
+ {
+  "name": "no fields left partial 1",
+  "types": "type T = Partial<Omit<{ a: 1 }, \"a\">>",
+  "json": "\"x\"",
+  "match": true
+ },
+ {
+  "name": "no fields left partial 2",
+  "types": "type T = Partial<Omit<{ a: 1 }, \"a\">>",
+  "json": "{\"b\":1}",
+  "match": true
+ },
+ {
+  "name": "no fields left partial 3",
+  "types": "type T = Partial<Omit<{ a: 1 }, \"a\">>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'Partial<Omit<{ a: 1; }, \"a\">>'."
+ },
+ {
+  "name": "no fields left merged 1",
+  "types": "type T = Omit<{ a: 1 }, \"a\"> & { b: 1 }",
+  "json": "\"x\"",
+  "match": false,
+  "why": "TS2322: Type 'string' is not assignable to type 'T'."
+ },
+ {
+  "name": "no fields left merged 2",
+  "types": "type T = Omit<{ a: 1 }, \"a\"> & { b: 1 }",
+  "json": "{\"b\":1}",
+  "match": true
+ },
+ {
+  "name": "no fields left merged 3",
+  "types": "type T = Omit<{ a: 1 }, \"a\"> & { b: 1 }",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'T'."
+ },
+ {
+  "name": "tiny numbers 1",
+  "types": "type T = `${number}`",
+  "json": "\"1e-400\"",
+  "match": true
+ },
+ {
+  "name": "tiny numbers 2",
+  "types": "type T = `${number}`",
+  "json": "\"4e-324\"",
+  "match": true
+ },
+ {
+  "name": "tiny numbers 3",
+  "types": "type T = `${number}`",
+  "json": "\"0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001\"",
+  "match": true
+ },
+ {
+  "name": "tiny numbers 4",
+  "types": "type T = `${number}`",
+  "json": "\"10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e-400\"",
+  "match": true
+ },
+ {
+  "name": "tiny numbers 5",
+  "types": "type T = `${number}`",
+  "json": "\"10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"",
+  "match": false,
+  "why": "TS2322: Type '\"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000...' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "constraint once 1",
+  "types": "interface G<X extends string> { a: X }\ninterface G<X> { b: X }\ntype T = G<\"a\">",
+  "json": "{\"a\":\"a\",\"b\":\"a\"}",
+  "match": true
+ },
+ {
+  "name": "constraint once 2",
+  "types": "interface G<X extends string> { a: X }\ninterface G<X> { b: X }\ntype T = G<\"a\">",
+  "json": "{\"a\":\"a\",\"b\":\"b\"}",
+  "match": false,
+  "why": "TS2322: Type '{ a: \"a\"; b: \"b\"; }' is not assignable to type 'T'."
+ },
+ {
   "name": "template 1",
   "types": "type T=`${number}`",
   "json": "\"1\"",

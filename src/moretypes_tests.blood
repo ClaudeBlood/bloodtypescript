@@ -138,3 +138,22 @@ test "type files made to take for ever are refused" {
         expect("type T = `$${string}ab$${string}ab$${number}`", "\"${text.into_str_lossy()}\"", ": expected `$${string}ab$${string}ab$${number}`, got string \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...\"")
     }
 }
+
+test "an object type that lost all its fields" {
+    provide { std.sys.MemFs } {
+        for none in ["Omit<{ a: 1 }, 'a'>", "Record<Exclude<'a', 'a'>, 1>", "Partial<Pick<{ a: 1 }, never>>", "{ [K in never]: 1 }"] {
+            expect("type T = $none", "5", "ok")
+            expect("type T = $none", "null", ": expected non-null value, got null")
+            expect_as("type T = $none & { b: 1 }", "{\"b\":1,\"z\":1}", "z: unknown field", true)
+            expect("interface T extends N { b: 1 }\ntype N = $none", "{}", "b: missing")
+            expect("type T = keyof $none | 'z'", "\"a\"", ": expected \"z\", got string \"a\"")
+        }
+    }
+}
+
+test "a constraint on only one of two declarations" {
+    provide { std.sys.MemFs } {
+        expect("interface G<X extends string> { a: X }\ninterface G<X> { b: X }\ntype T = G<'a'>", "{\"a\":\"a\"}", "b: missing")
+        expect("interface G<X> { a: X }\ninterface G<X extends string> { b: X }\ntype T = G<'a'>", "{}", "2: an interface declared twice with different type parameters is not supported")
+    }
+}

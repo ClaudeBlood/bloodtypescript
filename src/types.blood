@@ -1517,7 +1517,6 @@ fn Lowering.mapped(
         if was_optional && is_minus { made = l.without_undefined(made, file, node)? }
         fields.push(FieldType { name: field, type: made, is_optional: is_plus || (was_optional && !is_minus) })
     }
-    if fields.len() == 0u64 { return l.share("non-null", .NonNull, file, node)? }
     l.add(.Object { fields, rest: .None }, file, node)?
 }
 
@@ -1684,6 +1683,10 @@ fn parameters_of(m: ParsedModule, node: lava.NodeId) -> Vec<lava.NodeId> {
 
 /// Flattens unions, and finds the field that tells the object members of each union apart.
 fn finish_unions(mut model: Model) {
+    // `Omit<{ a: 1 }, "a">` is `{}`, which takes everything but null. Until here it could still be merged or extended.
+    for i in 0..model.nodes.len() {
+        if model.nodes[i] is .Object { fields, rest: .None } && fields.len() == 0u64 { model.nodes[i] = .NonNull }
+    }
     for i in 0..model.nodes.len() {
         let flat: Vec<TypeId> = []
         let is_wide = false
