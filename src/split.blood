@@ -1,0 +1,357 @@
+namespace bloodtype
+
+// A file with one big array is checked in parts, on all cores. Guessing where a part may start would be enough
+// to be right, because every part is read strictly and has to end exactly where the next one starts. If anything
+// is unclear, or the JSON is broken, the parts are thrown away and one core reads the file from the start.
+
+/// Deeper data goes to one core, where the limits for nesting are counted from the outermost value.
+const SPLIT_DEPTH: i64 = 100
+/// Most errors recorded for one value.
+const MAX_RECORDED: u64 = 10000
+
+/// The brackets of a stretch of data, for one answer to "does it start inside a string?".
+@derive(Copy)
+struct Nesting { delta: i64 = 0, highest: i64 = 0 }
+
+/// What one stretch does to the state of the next: found without knowing its own.
+struct Survey { flips: bool, outside: Nesting, inside: Nesting }
+
+/// The quotes that open or close a string, and the brackets, of 64 bytes.
+@derive(Copy)
+struct Marks { quotes: u64, opens: u64, closes: u64 }
+
+/// `escaped` is true if the byte before the block was a backslash that escapes its first byte.
+@inline(always)
+fn read_marks(block: [u8], at: u64, mut escaped: bool) -> Marks {
+    let quotes = std.bytes.mask64(block, at, 0x22u8)
+    let slashes = std.bytes.mask64(block, at, 0x5cu8)
+    if escaped {
+        quotes = quotes & ~1u64
+        slashes = slashes & ~1u64
+        escaped = false
+    }
+    while slashes != 0u64 {
+        let i = slashes.trailing_zeros()
+        if i == 63u64 {
+            escaped = true
+            break
+        }
+        let pair = 3u64 << i
+        quotes = quotes & ~pair
+        slashes = slashes & ~pair
+    }
+    Marks {
+        quotes,
+        opens: std.bytes.mask64_2(block, at, 0x5bu8, 0x7bu8),
+        closes: std.bytes.mask64_2(block, at, 0x5du8, 0x7du8),
+    }
+}
+
+/// Bit `i` is set if an odd number of bits up to `i` is set: from an opening quote to before the closing one.
+@inline(always)
+fn in_strings(quotes: u64) -> u64 {
+    let x = quotes ^ (quotes << 1u64)
+    x = x ^ (x << 2u64)
+    x = x ^ (x << 4u64)
+    x = x ^ (x << 8u64)
+    x = x ^ (x << 16u64)
+    x ^ (x << 32u64)
+}
+
+@inline(always)
+fn nest(mut n: Nesting, opens: u64, closes: u64) {
+    let up = opens.popcount().to_i64()
+    if n.delta + up > n.highest {
+        let now = n.delta
+        let both = opens | closes
+        while both != 0u64 {
+            let bit = both & both.wrapping_neg()
+            if opens & bit != 0u64 { now += 1i64 } else { now -= 1i64 }
+            if now > n.highest { n.highest = now }
+            both = both ^ bit
+        }
+    }
+    n.delta += up - closes.popcount().to_i64()
+}
+
+/// The last bytes of a stretch, filled up with spaces to 64.
+fn padded(data: [u8], from: u64, to: u64) -> Vec<u8> {
+    let out: Vec<u8> = data[from..to].to_vec()
+    while out.len() < 64u64 { out.push(0x20u8) }
+    out
+}
+
+fn survey(data: [u8], s: Span) -> Survey {
+    let outside = Nesting {}
+    let inside = Nesting {}
+    let odd: u64 = 0
+    let escaped = false
+    let at = s.from
+    while at < s.to {
+        let m = if s.to - at >= 64u64 {
+            read_marks(data, at, mut escaped)
+        } else {
+            let rest = padded(data, at, s.to)
+            read_marks(rest, 0u64, mut escaped)
+        }
+        let text = in_strings(m.quotes) ^ odd
+        nest(mut outside, m.opens & ~text, m.closes & ~text)
+        nest(mut inside, m.opens & text, m.closes & text)
+        if m.quotes.popcount() & 1u64 == 1u64 { odd = ~odd }
+        at = if s.to - at > 64u64 { at + 64u64 } else { s.to }
+    }
+    Survey { flips: odd != 0u64, outside, inside }
+}
+
+/// Where a stretch of data starts: inside a string or not, and how deep.
+@derive(Copy)
+struct Start { span: Span, in_text: bool, depth: i64 }
+
+/// The first comma between two items of the outermost array.
+fn first_border(data: [u8], s: Start) -> Option<u64> {
+    let odd: u64 = if s.in_text { ~0u64 } else { 0u64 }
+    let depth = s.depth
+    let escaped = false
+    let at = s.span.from
+    let to = s.span.to
+    while at < to {
+        let filler: Vec<u8> = []
+        let short = to - at < 64u64
+        if short { filler = padded(data, at, to) }
+        let block: [u8] = if short { filler.view_of() } else { data[at..at + 64u64] }
+        let m = read_marks(block, 0u64, mut escaped)
+        let text = in_strings(m.quotes) ^ odd
+        let opens = m.opens & ~text
+        let commas = std.bytes.mask64(block, 0u64, 0x2cu8) & ~text
+        let all = opens | (m.closes & ~text) | commas
+        while all != 0u64 {
+            let bit = all & all.wrapping_neg()
+            if commas & bit != 0u64 {
+                if depth == 1i64 { return .Some(at + bit.trailing_zeros()) }
+            } else if opens & bit != 0u64 {
+                depth += 1i64
+            } else {
+                depth -= 1i64
+            }
+            all = all ^ bit
+        }
+        if m.quotes.popcount() & 1u64 == 1u64 { odd = ~odd }
+        at = if short { to } else { at + 64u64 }
+    }
+    .None
+}
+
+/// Cuts the items of an array into parts of about `size` bytes, without the commas between the parts.
+/// `None` if the data does not look like one array, or is nested deeply.
+fn split_array(data: [u8], size: u64) -> Option<Vec<Span>> needs { std.tasks.Tasks } {
+    let open = std.json.skip_ws(data, 0u64)
+    if open >= data.len() || data[open] != 0x5bu8 || size == 0u64 { return .None }
+    let spans: Vec<Span> = []
+    let from = open
+    while from < data.len() {
+        let to = if data.len() - from > size { from + size } else { data.len() }
+        // A stretch never starts right after a backslash, so it does not start with an escaped byte.
+        while to < data.len() && data[to - 1u64] == 0x5cu8 { to += 1u64 }
+        spans.push(Span { from, to })
+        from = to
+    }
+    let surveys = std.tasks.par_map_dynamic(spans.view_of(), 1u64, |s| survey(data, s))
+    let starts: Vec<Start> = []
+    let in_text = false
+    let depth: i64 = 0
+    for i in 0..spans.len() {
+        if i > 0u64 { starts.push(Start { span: spans[i], in_text, depth }) }
+        let n = if in_text { surveys[i].inside } else { surveys[i].outside }
+        if depth + n.highest > SPLIT_DEPTH { return .None }
+        depth += n.delta
+        if surveys[i].flips { in_text = !in_text }
+    }
+    let borders = std.tasks.par_map_dynamic(starts.view_of(), 1u64, |s| first_border(data, s))
+    let out: Vec<Span> = []
+    let begin = open + 1u64
+    for b in borders {
+        if b is .Some(at) {
+            if at < begin { return .None }
+            out.push(Span { from: begin, to: at })
+            begin = at + 1u64
+        }
+    }
+    out.push(Span { from: begin, to: data.len() })
+    .Some(move out)
+}
+
+/// The result of one part of an array. `clean` is false if one core has to look at the whole file.
+struct ItemsPart { clean: bool, count: u64, bad: bool, errors: Vec<CheckError> }
+
+/// The end of a number, `true`, `false` or `null`.
+fn scalar_end(data: [u8], from: u64, to: u64) -> u64 {
+    let i = from
+    while i < to {
+        let b = data[i]
+        if b == 0x2cu8 || b == 0x5du8 || b == 0x7du8 || b <= 0x20u8 { return i }
+        i += 1u64
+    }
+    to
+}
+
+/// Checks one item of the outermost array, as `check_array` would. Returns the step and the bytes read.
+fn check_item(
+    mut c: Checker, model: Model, element: TypeId, index: u64, text: [u8], opts: CheckOptions, mut errors: Vec<CheckError>,
+) -> (u8, u64) {
+    let p = std.json.Pull.new(text)
+    c.path.clear()
+    c.key_buf.clear()
+    c.bitset_words.clear()
+    c.probing = 0u64
+    if c.memo.len() > 0u64 { c.memo.clear() }
+    c.path.push(.Index { at: index })
+    let step = check_inner(model, element, mut c, mut p, opts, 1u64, false, mut errors)
+    (step, p.offset())
+}
+
+/// Checks the items in `s`. The last part ends with the bracket that closes the array.
+fn check_items(model: Model, element: TypeId, data: [u8], s: Span, opts: CheckOptions) -> ItemsPart {
+    let out = ItemsPart { clean: false, count: 0u64, bad: false, errors: [] }
+    let c = Checker.new()
+    let last = s.to == data.len()
+    let at = s.from
+    while true {
+        at = std.json.skip_ws(data, at)
+        if at >= s.to { return out }
+        let b = data[at]
+        let end = if b == 0x22u8 || b == 0x5bu8 || b == 0x7bu8 { s.to } else { scalar_end(data, at, s.to) }
+        let text = data[at..end]
+        let before = out.errors.len()
+        c.guess = c.careful == 0u64
+        if !c.guess { c.careful -= 1u64 }
+        let (step, read) = check_item(mut c, model, element, out.count, text, opts, mut out.errors)
+        if c.again {
+            c.again = false
+            c.guess = false
+            c.careful = 32u64
+            out.errors.truncate(before)
+            let (step2, read2) = check_item(mut c, model, element, out.count, text, opts, mut out.errors)
+            step = step2
+            read = read2
+        }
+        if step == STEP_SYNTAX || out.errors.len() >= MAX_RECORDED { return out }
+        if step != STEP_OK { out.bad = true }
+        for i in before..out.errors.len() {
+            if out.errors[i].offset != DROPPED { out.errors[i].offset += at }
+        }
+        out.count += 1u64
+        at = std.json.skip_ws(data, at + read)
+        if at == s.to && !last { break }
+        if at >= s.to { return out }
+        if data[at] == 0x5du8 && last {
+            if std.json.skip_ws(data, at + 1u64) < data.len() { return out }
+            break
+        }
+        if data[at] != 0x2cu8 { return out }
+        at += 1u64
+    }
+    out.clean = true
+    out
+}
+
+/// `[7].name` with 7 counted from the start of a part, as counted from the start of the array.
+fn move_index(path: str, by: u64) -> str {
+    let b: [u8] = path
+    let close = std.bytes.find_byte(b, 0u64, b.len(), 0x5du8)
+    if by == 0u64 || b.len() == 0u64 || b[0] != 0x5bu8 || close >= b.len() || close > 18u64 { return path.clone() }
+    let n: u64 = 0
+    for i in 1u64..close {
+        if b[i] < 0x30u8 || b[i] > 0x39u8 { return path.clone() }
+        n = n * 10u64 + (b[i] - 0x30u8).to_u64()
+    }
+    "[${n + by}${path[close..b.len()]}"
+}
+
+/// All errors of an array, found in parts, in the order of the file, with false if an item does not match.
+/// `None` if one core has to do it.
+fn check_split(
+    model: Model, data: [u8], opts: CheckOptions, part_size: u64,
+) -> Option<(bool, Vec<CheckError>)> needs { std.tasks.Tasks } {
+    let root = behind_alias(model, model.root).at.to_u64()
+    if root >= model.nodes.len() || data.len() <= part_size { return .None }
+    let .Array { element } = model.nodes[root] else { return .None }
+    let .Some(spans) = split_array(data, part_size) else { return .None }
+    if spans.len() < 2u64 { return .None }
+    let parts = std.tasks.par_map_dynamic(spans.view_of(), 1u64, |s| check_items(model, element, data, s, opts))
+    let ok = true
+    let recorded: u64 = 0
+    for part in parts {
+        if !part.clean { return .None }
+        if part.bad { ok = false }
+        recorded += part.errors.len()
+    }
+    // One core stops recording at this number.
+    if recorded >= MAX_RECORDED { return .None }
+    let errors: Vec<CheckError> = []
+    let first: u64 = 0
+    for part in parts {
+        for e in part.errors {
+            if e.offset != DROPPED {
+                errors.push(CheckError { path: move_index(e.path, first), message: e.message.clone(), offset: e.offset })
+            }
+        }
+        first += part.count
+    }
+    .Some((ok, move errors))
+}
+
+/// Checks a file with a single value: on all cores if it is an array and that is allowed.
+fn check_value(model: Model, data: [u8], w: Wish, part_size: u64) -> Part needs { std.tasks.Tasks } {
+    let part = Part { lines: 1u64, values: 0u64, bad: 0u64, errors: 0u64, found: [] }
+    if !w.single {
+        let opts = CheckOptions { strict: w.strict, max_errors: MAX_RECORDED }
+        if check_split(model, data, opts, part_size) is .Some(result) {
+            let (ok, errors) = result
+            part.values = 1u64
+            if !ok {
+                part.bad = 1u64
+                note_errors(data, errors, w, mut part)
+            }
+            return part
+        }
+    }
+    let c = Checker.new()
+    check_text(model, mut c, data, 1u64, w, mut part)
+    part
+}
+
+/// Counts the errors of one big value, and finds the places of those that are printed, reading the lines once.
+fn note_errors(data: [u8], errors: [CheckError], w: Wish, mut part: Part) {
+    if errors.len() == 0u64 {
+        part.errors = 1u64
+        if w.max_errors > 0u64 { part.found.push(Found { line: 1u64, column: 1u64, path: "", message: "does not match" }) }
+        return
+    }
+    part.errors = errors.len()
+    let shown = if errors.len() < w.max_errors { errors.len() } else { w.max_errors }
+    let order: Vec<(u64, u64)> = []
+    for i in 0..shown { order.push((errors[i].offset, i)) }
+    order.sort()
+    for i in 0..shown {
+        part.found.push(Found { line: 0u64, column: 0u64, path: errors[i].path.clone(), message: errors[i].message.clone() })
+    }
+    let line: u64 = 1
+    let line_from: u64 = 0
+    let read: u64 = 0
+    for o in order {
+        let (offset, i) = o
+        let end = if offset < data.len() { offset } else { data.len() }
+        while read < end {
+            let at = std.bytes.find_byte(data, read, end, 0x0au8)
+            if at >= end {
+                read = end
+            } else {
+                line += 1u64
+                line_from = at + 1u64
+                read = at + 1u64
+            }
+        }
+        part.found[i].line = line
+        part.found[i].column = end - line_from + 1u64
+    }
+}

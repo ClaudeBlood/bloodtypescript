@@ -60,6 +60,8 @@ pub fn Checker.new() -> Checker {
 
 /// Maximum type-node recursion depth (guards against cyclic Union/Intersection nodes).
 const MAX_TYPE_DEPTH: u64 = 512
+/// Largest value checked with guesses.
+const MAX_GUESS_BYTES: u64 = 1048576
 /// Maximum characters shown for a value preview in error messages.
 const MAX_PREVIEW_CHARS: u64 = 40
 
@@ -622,7 +624,8 @@ pub fn Checker.check_bytes(
         return check_whole(mut c, model, bytes, opts, mut errors)
     }
     let before = errors.len()
-    c.guess = true
+    // A wrong guess means reading everything again, so not for big values.
+    c.guess = bytes.len() <= MAX_GUESS_BYTES
     let ok = check_whole(mut c, model, bytes, opts, mut errors)
     c.guess = false
     if !c.again { return ok }

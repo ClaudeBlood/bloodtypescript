@@ -1,0 +1,240 @@
+namespace bloodtype
+
+const ITEM_TYPES: str = """
+type Shape = { kind: "a"; n: number } | { kind: "b"; list: Shape[]; note?: string } | { kind: "c\\"d" };
+type Loose = { r: number } | { w: number; h: number } | string[];
+interface Item { id: number; name: string; "odd key"?: string | null; role: "x" | "yy" | null; shape?: Shape; loose?: Loose; more?: Record<string, number>; both?: { a: number } & { b?: string } }
+type T = Item[];
+type N = number[];
+type S = (string | null | boolean)[];
+type V = unknown[];
+type D = Item;
+type P = [Item, ...Item[]];
+
+"""
+
+fn part_run(file: str, type: str, extra: [str], size: u64) -> (u8, str, str) needs { std.sys.Fs, std.tasks.Tasks } {
+    let args: Vec<str> = ["check", file.clone(), "--type", type.clone(), "--from", "t.ts"]
+    for e in extra { args.push(e.clone()) }
+    output(args, size)
+}
+
+/// The parts must give what one core gives, for every part size. Returns that output.
+fn same_in_parts(data: [u8], type: str, extra: [str]) -> str needs { std.sys.Fs, std.tasks.Tasks } {
+    let _ = try { std.sys.Fs.write("d.json", data.to_vec())? } catch { _ => return "size: cannot write" }
+    let single: Vec<str> = ["--single-thread"]
+    for e in extra { single.push(e.clone()) }
+    let (code, whole, err) = part_run("d.json", type, single, 1u64)
+    for size in [1u64, 7u64, 64u64, 1000u64] {
+        let (c, parts, e) = part_run("d.json", type, extra, size)
+        if c != code || parts != whole || e != err { return "size ${size} differs: ${parts} instead of ${whole}" }
+    }
+    whole
+}
+
+fn push_shape(mut r: std.rand.Rng, mut out: std.bytes.Bytes, depth: u64) {
+    match r.below(7u64) {
+        0 | 1 => out.push_str("{\"kind\":\"a\",\"n\":${r.below(99u64)}}"),
+        2 | 3 => {
+            out.push_str("{\"kind\":\"b\", \"list\":[")
+            if depth < 4u64 {
+                let n = r.below(3u64)
+                for i in 0..n {
+                    if i > 0u64 { out.push_str(" , ") }
+                    push_shape(mut r, mut out, depth + 1u64)
+                }
+            }
+            out.push_str("]}")
+        },
+        // The tag is not first, is there twice, has an escape, or is wrong.
+        4 => out.push_str("{\"n\":1,\"kind\":\"a\"}"),
+        5 => out.push_str("{\"kind\":\"a\",\"list\":[{\"kind\":\"a\",\"n\":\"no\"}],\"kind\":\"b\"}"),
+        _ => {
+            if r.below(3u64) == 0u64 { out.push_str("{\"kind\":\"a\",\"n\":\"no\"}") } else { out.push_str("{\"kind\":\"\\u0061\",\"n\":2}") }
+        },
+    }
+}
+
+fn push_item(mut r: std.rand.Rng, mut out: std.bytes.Bytes) {
+    out.push_str("{\"id\":")
+    if r.below(20u64) == 0u64 { out.push_str("\"7\"") } else { out.push_u64(r.below(1000u64)) }
+    out.push_str(",\"name\":")
+    match r.below(6u64) {
+        0 => out.push_str("\"],[{ \\\" , \\\\\""),
+        1 => out.push_str("\"\\\\\\\\\""),
+        2 => out.push_str("\"a long name that is more than sixty-four bytes, with },{ and \\\\\\\" in it, and more\""),
+        3 => out.push_str("\"\u{e9}\u{4e16}\""),
+        _ => out.push_str("\"n\""),
+    }
+    if r.below(15u64) != 0u64 { out.push_str(", \"role\": \"yy\"") }
+    if r.below(3u64) == 0u64 {
+        out.push_str(",\"shape\":")
+        push_shape(mut r, mut out, 0u64)
+    }
+    if r.below(5u64) == 0u64 { out.push_str(",\"loose\":{\"w\":1,\"h\":2}") }
+    if r.below(9u64) == 0u64 { out.push_str(",\"loose\":[\"a\",1]") }
+    if r.below(5u64) == 0u64 { out.push_str(",\"more\":{\"k\":1,\"k]\":2,\"z\":null,\"\\u007a\":3}") }
+    if r.below(7u64) == 0u64 { out.push_str(",\"odd key\":5") }
+    if r.below(7u64) == 0u64 { out.push_str(",\"i\\u0064\":\"again\",\"id\":4") }
+    if r.below(5u64) == 0u64 { out.push_str(",\"both\":{\"a\":1,\"b\":2,\"c\":3}") }
+    out.push_str("}")
+}
+
+fn random_array(mut r: std.rand.Rng, n: u64) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    if r.below(4u64) == 0u64 { out.push_str(" \r\n") }
+    out.push_str("[")
+    for i in 0..n {
+        if i > 0u64 { out.push_str(if r.below(3u64) == 0u64 { ",\r\n  " } else { "," }) }
+        push_item(mut r, mut out)
+        if r.below(6u64) == 0u64 { out.push_str(" \n") }
+    }
+    out.push_str("]")
+    if r.below(3u64) == 0u64 { out.push_str("\n") }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "random arrays in parts give the same as one core" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let _ = std.sys.Fs.write("t.ts", std.bytes.of_str(ITEM_TYPES))?
+        let r = std.rand.seeded(11u64)
+        for round in 0u64..40u64 {
+            let data = random_array(mut r, r.below(40u64))
+            let whole = same_in_parts(data, "T", [])
+            assert !whole.starts_with("size")
+            assert !same_in_parts(data, "T", ["--strict", "--format", "json", "--max-errors", "3"]).starts_with("size")
+            assert !same_in_parts(data, "T", ["--max-errors", "0"]).starts_with("size")
+            assert !same_in_parts(data, "V", ["--max-errors", "9999"]).starts_with("size")
+            assert !same_in_parts(data, "P", []).starts_with("size")
+            assert !same_in_parts(data, "D", []).starts_with("size")
+        }
+    }
+}
+
+test "broken arrays in parts give the same as one core" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let _ = std.sys.Fs.write("t.ts", std.bytes.of_str(ITEM_TYPES))?
+        let r = std.rand.seeded(5u64)
+        let noise: [u8] = b"\"\\[]{},:x0\n -\xff\x00"
+        for round in 0u64..400u64 {
+            let data = random_array(mut r, 1u64 + r.below(12u64))
+            for _ in 0..1u64 + r.below(2u64) {
+                let at = r.below(data.len())
+                match r.below(4u64) {
+                    0 => data.truncate(at + 1u64),
+                    1 => {
+                        // One byte less.
+                        let rest = data[at + 1u64..data.len()].to_vec()
+                        data.truncate(at)
+                        for b in rest { data.push(b) }
+                        if data.len() == 0u64 { data.push(0x5bu8) }
+                    },
+                    _ => data[at] = noise[r.below(noise.len())],
+                }
+            }
+            assert !same_in_parts(data, "T", ["--max-errors", "50"]).starts_with("size")
+        }
+    }
+}
+
+fn spans_of(text: str, size: u64) -> u64 needs { std.tasks.Tasks } {
+    if split_array(text, size) is .Some(s) { s.len() } else { 0u64 }
+}
+
+fn model_of(type: str) -> Model needs { std.sys.Fs } {
+    try { load_model("t.ts", type)? } catch { _ => Model { nodes: [], root: TypeId { at: 0u32 } } }
+}
+
+test "arrays are really split, and errors keep their places" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let _ = std.sys.Fs.write("t.ts", std.bytes.of_str(ITEM_TYPES))?
+        assert spans_of("[1,2,3,4]", 1u64) == 4
+        assert spans_of(" [[1,2],[3,\"],[\"],\"\\\",\"]", 1u64) == 3
+        assert spans_of("{\"a\":[1,2]}", 1u64) == 0
+        assert spans_of("", 1u64) == 0
+        let opts = CheckOptions { max_errors: MAX_RECORDED }
+        for type in ["T", "N", "S", "V"] {
+            let text = match type {
+                "T" => "[{\"id\":1,\"name\":\"a\",\"role\":null},\n{\"id\":true,\"name\":\"a\",\"role\":null} , {\"id\":2,\"name\":\"\",\"role\":\"x\"}]\n",
+                "N" => "[1, 2.5e3 ,-3,\"4\", 5 ]",
+                "S" => "[\"a\",null , true,\"\\\"\",7,false]",
+                _ => "[[1,[2,3]],{},\"x\", 1 ]",
+            }
+            let model = model_of(type)
+            let got = check_split(model, text, opts, 1u64)
+            assert got is .Some(_)
+            if got is .Some(r) {
+                let (ok, errors) = r
+                let single = check_str(model, text, opts)
+                assert errors == single
+                assert ok == (type == "V")
+            }
+        }
+        for text in ["[]", " [ ] ", "[", "[1", "[1,", "[1,]", "[,1]", "[1 2]", "[1,2]]", "[1,2]x", "[1,2", "[1}", "", " ", "[\"a", "[1,2]\n[3]"] {
+            assert !same_in_parts(text, "N", []).starts_with("size")
+            assert !same_in_parts(text, "V", []).starts_with("size")
+        }
+    }
+}
+
+test "deep data and many errors go to one core and stay the same" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let _ = std.sys.Fs.write("t.ts", b"type R = R[]\ntype V = unknown[]\ntype N = number[]".to_vec())?
+        for depth in [98u64, 99u64, 100u64, 101u64, 126u64, 127u64, 128u64, 129u64, 300u64] {
+            let out: std.bytes.Bytes = std.bytes.Bytes.new()
+            out.push_str("[[],")
+            for _ in 1u64..depth { out.push_byte('[') }
+            for _ in 1u64..depth { out.push_byte(']') }
+            out.push_str(",[]]")
+            let data = std.bytes.Bytes.into_vec(move out)
+            assert !same_in_parts(data, "R", []).starts_with("size")
+            assert !same_in_parts(data, "V", []).starts_with("size")
+        }
+        for n in [9998u64, 9999u64, 10000u64, 10001u64] {
+            let out: std.bytes.Bytes = std.bytes.Bytes.new()
+            out.push_str("[1")
+            for _ in 0..n { out.push_str(",true") }
+            out.push_str("]")
+            let whole = same_in_parts(std.bytes.Bytes.into_vec(move out), "N", ["--max-errors", "9999"])
+            assert whole.starts_with("d.json:1:4: [1]: expected number, got boolean true\n")
+        }
+    }
+}
+
+test "a field that is wrong first and right later is fine, with every way to write its key" {
+    let nodes: Vec<TypeNode> = []
+    nodes.push(.Object { fields: [FieldType { name: "a\\b", type: TypeId { at: 1u32 }, is_optional: false }], rest: .Some(TypeId { at: 1u32 }) })
+    nodes.push(.Number)
+    let m = Model { nodes: move nodes, root: TypeId { at: 0u32 } }
+    let o = CheckOptions {}
+    assert check_str(m, "{\"a\\\\b\":\"x\",\"\\u0061\\\\b\":1}", o).is_empty()
+    assert check_str(m, "{\"\\u0061\\\\b\":\"x\",\"a\\\\b\":1}", o).is_empty()
+    assert check_str(m, "{\"a\\\\b\":1,\"\\u0061\\\\b\":\"x\"}", o).len() == 1
+    assert check_str(m, "{\"a\\\\b\":1,\"q\":\"x\",\"\\u0071\":2}", o).is_empty()
+    assert check_str(m, "{\"a\\\\b\":1,\"q\":2,\"\\u0071\":\"x\"}", o).len() == 1
+    assert check_str(m, "{\"a\\b\":1}", o).len() == 1
+}
+
+test "more than 64 fields" {
+    let nodes: Vec<TypeNode> = []
+    let fields: Vec<FieldType> = []
+    for i in 0u64..150u64 { fields.push(FieldType { name: "f${i}", type: TypeId { at: 1u32 }, is_optional: i % 50u64 == 1u64 }) }
+    nodes.push(.Object { fields: move fields, rest: .None })
+    nodes.push(.Number)
+    let m = Model { nodes: move nodes, root: TypeId { at: 0u32 } }
+    for skipped in [0u64, 1u64, 63u64, 64u64, 65u64, 101u64, 127u64, 128u64, 149u64, 999u64] {
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        out.push_str("{\"x\":0")
+        for i in 0u64..150u64 {
+            if i != skipped { out.push_str(",\"f${i}\":1") }
+        }
+        out.push_str("}")
+        let errors = check_str(m, out.into_str_lossy(), CheckOptions {})
+        if skipped == 999u64 || skipped % 50u64 == 1u64 {
+            assert errors.is_empty()
+        } else {
+            assert errors.len() == 1
+            assert errors[0].path == "f${skipped}"
+        }
+    }
+}

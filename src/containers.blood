@@ -109,18 +109,18 @@ fn quick_ok(model: Model, id: TypeId, mut p: std.json.Pull) -> bool {
             _ => false,
         },
         .Number => {
-            if !(model.nodes[at] is .Number) { return false }
+            if !(model.nodes[at] is .Number) && !has_plain(model, at, kind) { return false }
             // `read_f64` refuses numbers beyond f64, and then reads nothing.
             let _ = try { p.read_f64()? } catch { _ => return false }
             true
         },
         .Bool => {
-            if !(model.nodes[at] is .Bool) { return false }
+            if !(model.nodes[at] is .Bool) && !has_plain(model, at, kind) { return false }
             let _ = try { p.read_bool()? } catch { _ => return false }
             true
         },
         .Null => {
-            if !takes_null(model, at) { return false }
+            if !(model.nodes[at] is .Null) && !has_plain(model, at, kind) { return false }
             let _ = try { p.read_null()? } catch { _ => return false }
             true
         },
@@ -128,19 +128,34 @@ fn quick_ok(model: Model, id: TypeId, mut p: std.json.Pull) -> bool {
     }
 }
 
-/// True for `null` and for a union with `null` as a direct member.
-fn takes_null(model: Model, at: u64) -> bool {
-    match model.nodes[at] {
-        .Null => true,
-        .Union { members, .. } => {
-            for m in members {
-                let i = m.at.to_u64()
-                if i < model.nodes.len() && (model.nodes[i] is .Null) { return true }
-            }
-            false
-        },
-        _ => false,
+/// True for a union with `number`, `boolean` or `null`, whichever is `kind`, as a direct member. An alias is a union of one.
+fn has_plain(model: Model, at: u64, kind: std.json.Kind) -> bool {
+    let .Union { members, .. } = model.nodes[at] else { return false }
+    for m in members {
+        let i = m.at.to_u64()
+        if i >= model.nodes.len() { continue }
+        let fits = match model.nodes[i] {
+            .Number => kind is .Number,
+            .Bool => kind is .Bool,
+            .Null => kind is .Null,
+            _ => false,
+        }
+        if fits { return true }
     }
+    false
+}
+
+/// The node an alias stands for.
+fn behind_alias(model: Model, id: TypeId) -> TypeId {
+    let cur = id
+    for _ in 0u64..32u64 {
+        let at = cur.at.to_u64()
+        if at >= model.nodes.len() { break }
+        let .Union { members, .. } = model.nodes[at] else { break }
+        if members.len() != 1u64 { break }
+        cur = members[0]
+    }
+    cur
 }
 
 /// `quick_ok` for a string and a literal, or a union with a literal or `string` in it.
@@ -194,7 +209,19 @@ fn check_inner(
             .Array { .. } => {
                 if kind is .Array { return check_array(model, id, mut c, mut p, opts, depth, silent, mut errors) }
             },
-            .Union { .. } => {
+            .Union { members, .. } => {
+                if members.len() == 1u64 && ((kind is .Object) || (kind is .Array)) {
+                    let to = behind_alias(model, id)
+                    let end = to.at.to_u64()
+                    if end < model.nodes.len() {
+                        if (kind is .Object) && (model.nodes[end] is .Object { .. }) {
+                            return check_object(model, to, mut c, mut p, opts, depth, silent, false, mut errors)
+                        }
+                        if (kind is .Array) && (model.nodes[end] is .Array { .. }) {
+                            return check_array(model, to, mut c, mut p, opts, depth, silent, mut errors)
+                        }
+                    }
+                }
                 if kind is .Object {
                     return check_union(model, id, mut c, mut p, opts, depth, 0u64, silent, false, mut errors, kind)
                 }

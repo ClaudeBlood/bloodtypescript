@@ -183,10 +183,7 @@ pub fn run(args: [str], part_size: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio,
         let spans = split_lines(data, if w.single { MAX_DATA_BYTES } else { part_size })
         parts = std.tasks.par_map_dynamic(spans.view_of(), 1u64, |s| check_lines(model, data[s.from..s.to], w))
     } else {
-        let part = Part { lines: 1u64, values: 0u64, bad: 0u64, errors: 0u64, found: [] }
-        let c = Checker.new()
-        check_text(model, mut c, data, 1u64, w, mut part)
-        parts.push(move part)
+        parts.push(check_value(model, data, w, part_size))
     }
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let t = TotalLine { values: 0u64, bad: 0u64, errors: 0u64 }
