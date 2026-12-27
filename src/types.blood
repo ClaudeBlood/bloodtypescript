@@ -882,10 +882,11 @@ fn Lowering.fits_a_pattern(
 ) -> bool fails { LoadError } {
     let text: str = if l.nodes[literal.at.to_u64()] is .TextLiteral { value } { value.clone() } else { return false }
     for p in patterns {
-        let size: u64 = if l.nodes[p.at.to_u64()] is .Pattern { texts, .. } { texts.len() } else { 0u64 }
+        let size: u64 = if l.nodes[p.at.to_u64()] is .Pattern { parts } { parts.view().texts.len() } else { 0u64 }
         l.charge(1u64 + size + text.len(), file, at)?
-        if l.nodes[p.at.to_u64()] is .Pattern { texts, holes } {
-            if pattern_matches(texts.view_of(), holes.view_of(), text) { return true }
+        if l.nodes[p.at.to_u64()] is .Pattern { parts } {
+            let t = parts.view()
+            if pattern_matches(t.texts.view_of(), t.holes.view_of(), text) { return true }
         }
     }
     false
@@ -1579,9 +1580,10 @@ fn Lowering.drafts_of(
                 texts = ["", ""]
                 holes.push(.Number)
             },
-            .Pattern { texts: theirs, holes: gaps } => {
-                for t in theirs { texts.push(t.clone()) }
-                for h in gaps { holes.push(h) }
+            .Pattern { parts } => {
+                let theirs = parts.view()
+                for t in theirs.texts { texts.push(t.clone()) }
+                for h in theirs.holes { holes.push(h) }
             },
             .Bool => {
                 out.push(Draft { texts: ["true"], holes: [] })
@@ -1643,7 +1645,7 @@ fn Lowering.template(
                 let gap = if i < d.holes.len() { if d.holes[i] == .Number { "n" } else { "s" } } else { "" }
                 key.push(" ${d.texts[i].len()}:${d.texts[i]}$gap")
             }
-            out.push(l.share(key, .Pattern { texts: d.texts.clone(), holes: d.holes.clone() }, file, node)?)
+            out.push(l.share(key, .Pattern { parts: Box.new(PatternParts { texts: d.texts.clone(), holes: d.holes.clone() }) }, file, node)?)
         }
     }
     l.union_of(move out, file, node)?

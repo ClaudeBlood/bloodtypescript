@@ -9,6 +9,12 @@ pub enum PatternHole {
     Number,
 }
 
+/// A text, a gap, a text, and so on. There is one text more than gaps.
+pub struct PatternParts {
+    pub texts: Vec<str>,
+    pub holes: Vec<PatternHole>,
+}
+
 /// True if a text fits a template literal type, by the rules of the TypeScript compiler: from left to right, a gap ends
 /// at the first place where the text after it is found, a gap directly before another gap takes one character, and the
 /// last gap takes the rest. Nothing is tried twice, so `a-b-1` does not fit `${string}-${number}`.
@@ -274,6 +280,7 @@ fn describe_pattern(texts: [str], holes: [PatternHole]) -> str {
     out.into_str_lossy()
 }
 
+@inline(never)
 fn check_pattern(
     model: Model,
     texts: [str],

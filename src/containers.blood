@@ -57,6 +57,10 @@ fn check_container(
         .Intersection { .. } => {
             check_intersection(model, id, mut c, mut p, opts, depth, type_depth, silent, lenient, mut errors, kind)
         },
+        .Pattern { parts } => {
+            let t = parts.view()
+            check_pattern(model, t.texts.view_of(), t.holes.view_of(), c, mut p, opts, silent, mut errors, kind, start)
+        },
         _ => STEP_MISMATCH,
     }
     if keep && step != STEP_SYNTAX { c.memo.insert(key, step) }
@@ -293,7 +297,10 @@ fn describe(model: Model, id: TypeId, depth: u64) -> str {
             out.push_byte('"')
             out.into_str_lossy()
         },
-        .Pattern { texts, holes } => describe_pattern(texts.view_of(), holes.view_of()),
+        .Pattern { parts } => {
+            let t = parts.view()
+            describe_pattern(t.texts.view_of(), t.holes.view_of())
+        },
         .Array { .. } | .Tuple { .. } => "array",
         .Intersection { members } => if members.len() == 1u64 { describe(model, members[0], depth + 1u64) } else { "object" },
         .Union { members, .. } => {
