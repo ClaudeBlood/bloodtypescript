@@ -87,11 +87,153 @@ fn skip_as(
 fn find_field(fields: [FieldType], raw: [u8], hint: u64) -> Option<u64> {
     let n = fields.len()
     // Files usually repeat the fields in the order of the type.
+    if hint < n && raw_matches_str(raw, fields[hint].name) { return .Some(hint) }
+    let escaped = std.bytes.find_byte(raw, 0u64, raw.len(), 0x5cu8) < raw.len()
     for k in 0..n {
         let i = if hint + k < n { hint + k } else { hint + k - n }
-        if raw_matches_str(raw, fields[i].name) { return .Some(i) }
+        let same = if escaped { std.json.key_eq(raw, fields[i].name) } else { std.bytes.eq(raw, fields[i].name) }
+        if same { return .Some(i) }
     }
     .None
+}
+
+/// Reads a value that matches a simple type or a union of those. On false nothing was read, and the full check decides.
+@inline(always)
+fn quick_ok(model: Model, id: TypeId, mut p: std.json.Pull) -> bool {
+    let at = id.at.to_u64()
+    if at >= model.nodes.len() { return false }
+    let kind = try { p.peek_kind()? } catch { _ => return false }
+    match kind {
+        .Str => match model.nodes[at] {
+            .Text => {
+                let _ = try { p.skip_value()? } catch { _ => return false }
+                true
+            },
+            .TextLiteral { .. } | .Union { .. } => quick_text(model, at, mut p),
+            _ => false,
+        },
+        .Number => {
+            if !(model.nodes[at] is .Number) && !has_plain(model, at, kind) { return false }
+            // `read_f64` refuses numbers beyond f64, and then reads nothing.
+            let _ = try { p.read_f64()? } catch { _ => return false }
+            true
+        },
+        .Bool => {
+            if !(model.nodes[at] is .Bool) && !has_plain(model, at, kind) { return false }
+            let _ = try { p.read_bool()? } catch { _ => return false }
+            true
+        },
+        .Null => {
+            if !(model.nodes[at] is .Null) && !has_plain(model, at, kind) { return false }
+            let _ = try { p.read_null()? } catch { _ => return false }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// True for a union with `number`, `boolean` or `null`, whichever is `kind`, as a direct member. An alias is a union of one.
+fn has_plain(model: Model, at: u64, kind: std.json.Kind) -> bool {
+    let .Union { members, .. } = model.nodes[at] else { return false }
+    for m in members {
+        let i = m.at.to_u64()
+        if i >= model.nodes.len() { continue }
+        let fits = match model.nodes[i] {
+            .Number => kind is .Number,
+            .Bool => kind is .Bool,
+            .Null => kind is .Null,
+            _ => false,
+        }
+        if fits { return true }
+    }
+    false
+}
+
+/// The node an alias stands for.
+fn behind_alias(model: Model, id: TypeId) -> TypeId {
+    let cur = id
+    for _ in 0u64..32u64 {
+        let at = cur.at.to_u64()
+        if at >= model.nodes.len() { break }
+        let .Union { members, .. } = model.nodes[at] else { break }
+        if members.len() != 1u64 { break }
+        cur = members[0]
+    }
+    cur
+}
+
+/// `quick_ok` for a string and a literal, or a union with a literal or `string` in it.
+fn quick_text(model: Model, at: u64, mut p: std.json.Pull) -> bool {
+    let look = p
+    if !text_fits(model, at, mut look) { return false }
+    let _ = try { p.skip_value()? } catch { _ => return false }
+    true
+}
+
+fn text_fits(model: Model, at: u64, mut p: std.json.Pull) -> bool {
+    let raw = try { p.read_str_raw()? } catch { _ => return false }
+    match model.nodes[at] {
+        .TextLiteral { value } => raw_matches_str(raw, value),
+        .Union { members, .. } => {
+            for m in members {
+                let i = m.at.to_u64()
+                if i >= model.nodes.len() { continue }
+                let fits = match model.nodes[i] {
+                    .Text => true,
+                    .TextLiteral { value } => raw_matches_str(raw, value),
+                    _ => false,
+                }
+                if fits { return true }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+/// `check_node_impl` for the value of a field or an item, with a short way to objects and arrays.
+@inline(always)
+fn check_inner(
+    model: Model,
+    id: TypeId,
+    mut c: Checker,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    depth: u64,
+    silent: bool,
+    mut errors: Vec<CheckError>,
+) -> u8 {
+    let at = id.at.to_u64()
+    if c.probing == 0u64 && at < model.nodes.len() {
+        let kind = try { p.peek_kind()? } catch { _ => std.json.Kind.Null }
+        match model.nodes[at] {
+            .Object { .. } => {
+                if kind is .Object { return check_object(model, id, mut c, mut p, opts, depth, silent, false, mut errors) }
+            },
+            .Array { .. } => {
+                if kind is .Array { return check_array(model, id, mut c, mut p, opts, depth, silent, mut errors) }
+            },
+            .Union { members, .. } => {
+                if members.len() == 1u64 && ((kind is .Object) || (kind is .Array)) {
+                    let to = behind_alias(model, id)
+                    let end = to.at.to_u64()
+                    if end < model.nodes.len() {
+                        if (kind is .Object) && (model.nodes[end] is .Object { .. }) {
+                            return check_object(model, to, mut c, mut p, opts, depth, silent, false, mut errors)
+                        }
+                        if (kind is .Array) && (model.nodes[end] is .Array { .. }) {
+                            return check_array(model, to, mut c, mut p, opts, depth, silent, mut errors)
+                        }
+                    }
+                }
+                if kind is .Object {
+                    return check_union(model, id, mut c, mut p, opts, depth, 0u64, silent, false, mut errors, kind)
+                }
+            },
+            _ => (),
+        }
+    }
+    check_node_impl(model, id, mut c, mut p, opts, depth, 0u64, silent, false, mut errors)
 }
 
 fn check_object(
@@ -117,10 +259,13 @@ fn check_object(
     } }
     let n = fields.len()
     let bits = c.bitset_words.len()
-    let words = (n + 63u64) / 64u64
-    for _ in 0..words { c.bitset_words.push(0u64) }
-    // The keys whose last value so far does not match, with the range of its errors.
-    let failed: Map<str, (u64, u64)> = Map.new()
+    // Which fields were there: the first 64 in `seen`, the others in `bitset_words`.
+    let seen: u64 = 0
+    if n > 64u64 {
+        for _ in 0..(n - 1u64) / 64u64 { c.bitset_words.push(0u64) }
+    }
+    // The keys whose last value so far does not match, with the range of its errors. No map until there is one.
+    let failed: Vec<Map<str, (u64, u64)>> = []
     let hint: u64 = 0
     while true {
         let next = try { p.next_field_key()? } catch { b => {
@@ -128,36 +273,44 @@ fn check_object(
             return STEP_SYNTAX
         } }
         let .Some(raw) = next else { break }
+        let found: Option<u64> = if n > 0u64 { find_field(fields.view_of(), raw, hint) } else { .None }
         if failed.len() > 0u64 {
-            let name = try { std.json.key_str(raw)? } catch { _ => "" }
-            if failed.remove(name) is .Some(range) {
+            let name = match found {
+                .Some(i) => fields[i].name.clone(),
+                .None => try { std.json.key_str(raw)? } catch { _ => "" },
+            }
+            if failed[0].remove(name) is .Some(range) {
                 let (from, to) = range
                 for e in from..to {
                     if e < errors.len() { errors[e].offset = DROPPED }
                 }
             }
         }
-        let found: Option<u64> = if n > 0u64 { find_field(fields.view_of(), raw, hint) } else { .None }
+        let mark = c.key_buf.len()
         let want: Option<TypeId> = match found {
             .Some(i) => {
                 hint = if i + 1u64 < n { i + 1u64 } else { 0u64 }
-                let w = bits + i / 64u64
-                c.bitset_words[w] = c.bitset_words[w] | (1u64 << (i % 64u64))
+                if i < 64u64 {
+                    seen = seen | (1u64 << i)
+                } else {
+                    let w = bits + i / 64u64 - 1u64
+                    c.bitset_words[w] = c.bitset_words[w] | (1u64 << (i % 64u64))
+                }
+                if quick_ok(model, fields[i].type, mut p) { continue }
+                c.path.push(.Field { node: id.at, field: i.to_u32() })
                 .Some(fields[i].type)
             },
-            .None => rest,
+            .None => {
+                // The key is kept: `raw` cannot be used once the value is read.
+                c.key_buf.push_bytes(raw)
+                c.path.push(.KeySpan { lo: mark, hi: c.key_buf.len() })
+                rest
+            },
         }
-        let mark = c.key_buf.len()
-        // The key is kept: `raw` cannot be used once the value is read.
-        c.key_buf.push_bytes(raw)
         let key_end = c.key_buf.len()
-        match found {
-            .Some(i) => c.path.push(.Field { node: id.at, field: i.to_u32() }),
-            .None => c.path.push(.KeySpan { lo: mark, hi: key_end }),
-        }
         let first_error = errors.len()
         let step: u8 = match want {
-            .Some(t) => check_node_impl(model, t, mut c, mut p, opts, depth + 1u64, 0u64, silent, false, mut errors),
+            .Some(t) => check_inner(model, t, mut c, mut p, opts, depth + 1u64, silent, mut errors),
             .None => {
                 if opts.strict && !lenient {
                     push_err(model, c, opts, silent, mut errors, p.offset(), "unknown field")
@@ -170,14 +323,21 @@ fn check_object(
         let _ = c.path.try_pop()
         if step == STEP_SYNTAX { return STEP_SYNTAX }
         if step == STEP_MISMATCH {
-            let name = try { std.json.key_str(c.key_buf.view_range(mark, key_end))? } catch { _ => "" }
-            failed.insert(name, (first_error, errors.len()))
+            let name = match found {
+                .Some(i) => fields[i].name.clone(),
+                .None => try { std.json.key_str(c.key_buf.view_range(mark, key_end))? } catch { _ => "" },
+            }
+            if failed.len() == 0u64 { failed.push(Map.new()) }
+            failed[0].insert(name, (first_error, errors.len()))
         }
         c.key_buf.truncate(mark)
     }
-    let ok = failed.len() == 0u64
-    for i in 0..n {
-        if !fields[i].is_optional && (c.bitset_words[bits + i / 64u64] >> (i % 64u64)) & 1u64 == 0u64 {
+    let ok = failed.len() == 0u64 || failed[0].len() == 0u64
+    // With every field there, nothing can be missing.
+    let all = n <= 64u64 && seen.popcount() == n
+    for i in 0..(if all { 0u64 } else { n }) {
+        let word = if i < 64u64 { seen } else { c.bitset_words[bits + i / 64u64 - 1u64] }
+        if (word >> (i % 64u64)) & 1u64 == 0u64 && !fields[i].is_optional {
             ok = false
             if !silent {
                 c.path.push(.Field { node: id.at, field: i.to_u32() })
@@ -222,9 +382,15 @@ fn check_array(
             .Tuple { items, rest, .. } => if i < items.len() { .Some(items[i]) } else { rest },
             _ => .None,
         }
+        if want is .Some(t) {
+            if quick_ok(model, t, mut p) {
+                i += 1u64
+                continue
+            }
+        }
         c.path.push(.Index { at: i })
         let step: u8 = match want {
-            .Some(t) => check_node_impl(model, t, mut c, mut p, opts, depth + 1u64, 0u64, silent, false, mut errors),
+            .Some(t) => check_inner(model, t, mut c, mut p, opts, depth + 1u64, silent, mut errors),
             .None => {
                 push_err(model, c, opts, silent, mut errors, p.offset(), "one item too many")
                 skip_as(model, c, mut p, opts, silent, mut errors, STEP_MISMATCH)
@@ -347,6 +513,24 @@ fn object_of(model: Model, id: TypeId) -> Option<TypeId> {
 
 /// The text that a member of a tagged union wants in the field `tag`.
 fn tag_text(model: Model, id: TypeId, tag: str) -> Option<str> {
+    let .Some(literal) = tag_literal(model, id, tag) else { return .None }
+    match model.nodes[literal] {
+        .TextLiteral { value } => .Some(value.clone()),
+        _ => .None,
+    }
+}
+
+/// True if that text is `got`.
+fn tag_is(model: Model, id: TypeId, tag: str, got: [u8]) -> bool {
+    let .Some(literal) = tag_literal(model, id, tag) else { return false }
+    match model.nodes[literal] {
+        .TextLiteral { value } => std.bytes.eq(value, got),
+        _ => false,
+    }
+}
+
+/// The node of that text.
+fn tag_literal(model: Model, id: TypeId, tag: str) -> Option<u64> {
     let .Some(object) = object_of(model, id) else { return .None }
     let .Object { fields, .. } = model.nodes[object.at.to_u64()] else { return .None }
     for f in fields {
@@ -356,7 +540,7 @@ fn tag_text(model: Model, id: TypeId, tag: str) -> Option<str> {
                 let at = cur.at.to_u64()
                 if at >= model.nodes.len() { return .None }
                 match model.nodes[at] {
-                    .TextLiteral { value } => return .Some(value.clone()),
+                    .TextLiteral { .. } => return .Some(at),
                     .Union { members, .. } => {
                         if members.len() != 1u64 { return .None }
                         cur = members[0]
@@ -365,6 +549,23 @@ fn tag_text(model: Model, id: TypeId, tag: str) -> Option<str> {
                 }
             }
         }
+    }
+    .None
+}
+
+/// The member that the first field picks, if that field is the tag.
+fn first_tag(model: Model, members: [TypeId], tag: str, p: std.json.Pull) -> Option<TypeId> {
+    let look = p
+    let _ = try { look.enter_object()? } catch { _ => return .None }
+    let key = try { look.next_field_key()? } catch { _ => return .None }
+    let .Some(name) = key else { return .None }
+    if !raw_matches_str(name, tag) { return .None }
+    let kind = try { look.peek_kind()? } catch { _ => return .None }
+    if !(kind is .Str) { return .None }
+    let raw = try { look.read_str_raw()? } catch { _ => return .None }
+    if std.bytes.find_byte(raw, 0u64, raw.len(), 0x5cu8) < raw.len() { return .None }
+    for m in members {
+        if tag_is(model, m, tag, raw) { return .Some(m) }
     }
     .None
 }
@@ -406,6 +607,20 @@ fn check_union(
     }
     if count > 1u64 && (kind is .Object) {
         if tag is .Some(name) {
+            if c.guess && c.probing == 0u64 {
+                if first_tag(model, members.view_of(), name, p) is .Some(m) {
+                    // Usually the first field picks the member. If the value then matches, no later field with the
+                    // same name can have picked another member. If not, `check_bytes` starts again without guesses.
+                    let step = if !lenient && (model.nodes[m.at.to_u64()] is .Object { .. }) {
+                        check_object(model, m, mut c, mut p, opts, depth, silent, false, mut errors)
+                    } else {
+                        check_node_impl(model, m, mut c, mut p, opts, depth, type_depth + 1u64, silent, lenient, mut errors)
+                    }
+                    if step == STEP_OK { return STEP_OK }
+                    c.again = true
+                    return STEP_SYNTAX
+                }
+            }
             let look = p
             let got: Option<str> = .None
             let got_at: u64 = start
@@ -429,16 +644,18 @@ fn check_union(
                 push_bad(model, c, opts, silent, mut errors, b)
                 return STEP_SYNTAX
             } }
+            if got is .Some(g) {
+                for m in members {
+                    if tag_is(model, m, name, g) {
+                        return check_node_impl(
+                            model, m, mut c, mut p, opts, depth, type_depth + 1u64, silent, lenient, mut errors,
+                        )
+                    }
+                }
+            }
             let wanted: Vec<str> = []
             for m in members {
                 if tag_text(model, m, name) is .Some(text) {
-                    if got is .Some(g) {
-                        if g == text {
-                            return check_node_impl(
-                                model, m, mut c, mut p, opts, depth, type_depth + 1u64, silent, lenient, mut errors,
-                            )
-                        }
-                    }
                     let shown: std.bytes.Bytes = std.bytes.Bytes.new()
                     let tb: [u8] = text
                     push_escaped_preview(mut shown, tb, MAX_PREVIEW_CHARS)

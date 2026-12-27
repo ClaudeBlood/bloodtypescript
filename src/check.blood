@@ -34,6 +34,12 @@ pub struct Checker {
     priv str_scratch: std.bytes.Bytes,
     /// Above zero while one of several types is tried.
     priv probing: u64,
+    /// True while the first field of an object may pick the member of a union with a tag.
+    priv guess: bool,
+    /// Set when such a guess was wrong: the result is void, and the value must be checked again without guesses.
+    priv again: bool,
+    /// How many values to check without guesses after a wrong one.
+    priv careful: u64,
     /// Results by type and offset, only for the value being checked and only while `probing`.
     priv memo: Map<u64, u8>,
 }
@@ -45,12 +51,17 @@ pub fn Checker.new() -> Checker {
         bitset_words: Vec.new<u64>(),
         str_scratch: std.bytes.Bytes.new(),
         probing: 0u64,
+        guess: false,
+        again: false,
+        careful: 0u64,
         memo: Map.new(),
     }
 }
 
 /// Maximum type-node recursion depth (guards against cyclic Union/Intersection nodes).
 const MAX_TYPE_DEPTH: u64 = 512
+/// Largest value checked with guesses.
+const MAX_GUESS_BYTES: u64 = 1048576
 /// Maximum characters shown for a value preview in error messages.
 const MAX_PREVIEW_CHARS: u64 = 40
 
@@ -583,9 +594,9 @@ pub fn Checker.check_node(
     c.key_buf.clear()
     c.bitset_words.clear()
     c.probing = 0u64
-    c.memo.clear()
+    if c.memo.len() > 0u64 { c.memo.clear() }
     let res = check_node_impl(model, id, mut c, mut p, opts, 0u64, 0u64, false, false, mut errors)
-    errors.retain(|e| e.offset != DROPPED)
+    if errors.len() > 0u64 { errors.retain(|e| e.offset != DROPPED) }
     res == STEP_OK
 }
 
@@ -602,6 +613,29 @@ pub fn Checker.check_pull(
 
 /// Checks a complete JSON document in `bytes` against `model.root`, rejecting trailing bytes.
 pub fn Checker.check_bytes(
+    mut c: Checker,
+    model: Model,
+    bytes: [u8],
+    opts: CheckOptions,
+    mut errors: Vec<CheckError>,
+) -> bool {
+    if c.careful > 0u64 {
+        c.careful -= 1u64
+        return check_whole(mut c, model, bytes, opts, mut errors)
+    }
+    let before = errors.len()
+    // A wrong guess means reading everything again, so not for big values.
+    c.guess = bytes.len() <= MAX_GUESS_BYTES
+    let ok = check_whole(mut c, model, bytes, opts, mut errors)
+    c.guess = false
+    if !c.again { return ok }
+    c.again = false
+    c.careful = 32u64
+    errors.truncate(before)
+    check_whole(mut c, model, bytes, opts, mut errors)
+}
+
+fn check_whole(
     mut c: Checker,
     model: Model,
     bytes: [u8],

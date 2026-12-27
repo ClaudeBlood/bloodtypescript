@@ -1740,9 +1740,13 @@ fn find_tag(model: Model, members: [TypeId]) -> Option<str> {
     .None
 }
 
+fn Lowering.new(move graph: ModuleGraph) -> Lowering {
+    Lowering { graph: move graph, nodes: [], known: Map.new(), depth: 0u64, work: 0u64, marks: Map.new(), enum_names: Map.new(), open: Map.new() }
+}
+
 /// Loads the type `name` from the file at `path`, and everything it uses.
 pub fn load_model(path: str, name: str) -> Model needs { std.sys.Fs } fails { LoadError } {
-    let l = Lowering { graph: ModuleGraph.new(), nodes: [], known: Map.new(), depth: 0u64, work: 0u64, marks: Map.new(), enum_names: Map.new(), open: Map.new() }
+    let l = Lowering.new(ModuleGraph.new())
     let file = l.graph.load_entry(path)?
     let target = l.graph.resolve_entry_type(file, name)?
     let count = l.graph.modules[file.to_u64()].nodes.len()

@@ -179,16 +179,6 @@ fn split_lines(data: [u8], size: u64) -> Vec<Span> {
     out
 }
 
-/// The one value of a `.json` file.
-fn check_value(model: Model, data: [u8], w: Wish) -> Vec<Part> {
-    let parts: Vec<Part> = []
-    let part = Part { lines: 1u64, values: 0u64, bad: 0u64, errors: 0u64, found: [] }
-    let c = Checker.new()
-    check_text(model, mut c, data, 1u64, w, mut part)
-    parts.push(move part)
-    parts
-}
-
 /// The totals of all files, and the text that is not printed yet.
 struct Tally {
     values: u64 = 0,
@@ -267,7 +257,7 @@ fn check_file(
     let data: [u8] = whole.view_of()
     if has_mark(data) { data = data[3u64..data.len()] }
     let now = Wish { max_errors: w.max_errors - t.shown, ..w.clone() }
-    for part in check_value(model, data, now) { t.add(part, name, w) }
+    t.add(check_value(model, data, now, sizes.part), name, w)
 }
 
 fn close_file(move file: Option<std.os.Fd>) needs { std.sys.Fs } {
@@ -380,7 +370,7 @@ fn candidates(mut g: ModuleGraph, file: u32, mut out: Vec<Listed>) -> Vec<Candid
 
 /// Works out one type as `load_model` does, but on files that are read already. `.None` if it is no type at all.
 fn try_type(mut g: ModuleGraph, file: u32, name: str) -> Option<Listed> needs { std.sys.Fs } {
-    let l = Lowering { graph: std.mem.replace(mut g, ModuleGraph.new()), nodes: [], known: Map.new(), depth: 0u64 }
+    let l = Lowering.new(std.mem.replace(mut g, ModuleGraph.new()))
     let count = l.graph.modules[file.to_u64()].nodes.len()
     let top: lava.NodeId = std.arena.Ordinal.of(if count > 0u64 { count - 1u64 } else { 0u64 })
     let result: Option<Listed> = try {

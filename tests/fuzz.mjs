@@ -1,7 +1,9 @@
 // Random types and values as cases for gen.mjs. Every object type has a required field: the compiler's "weak type" rule is a known exception.
 const seed=Number(process.env.SEED||1);let s=seed*2654435761>>>0;const r=n=>{s^=s<<13;s>>>=0;s^=s>>>17;s^=s<<5;s>>>=0;return s%n};const pick=a=>a[r(a.length)];
 const K=['a','b','c','k'];
-function type(d){const x=r(d>0?16:7);
+const T2=[['`id-${number}`',()=>pick(['id-1','id-','id-2.5'])],['`${"x"|"y"}_${string}`',()=>pick(['x_','y_q','z_'])],['keyof {a:1;b?:2}',()=>pick(['a','b','c'])],['Exclude<"x"|"y"|1,"y">',()=>pick(['x','y',1])],['NonNullable<string|null>',()=>pick(['x',null])],
+['{[K in "a"|"b"]:K}',()=>({a:'a',b:pick(['b','a'])})],['{[K in "a"|"b"]?:number}&{c:1}',()=>pick([{c:1},{a:1,c:1},{a:'x',c:1}])],['Extract<{k:"x";a:1}|{k:"y";b:2},{k:"y"}>',()=>pick([{k:'y',b:2},{k:'x',a:1}])],['({k:"x";a:1}|{k:"y";b:`v${number}`}|{k:"z"})',()=>pick([{k:'y',b:'v2'},{k:'y',b:'w'},{k:'x',a:1},{a:1,k:'x'},{k:'z',a:9}])],['{a:{b:`t${string}`}}["a"]',()=>pick([{b:'t'},{b:'s'}])],['Record<`x${string}`,1>&{a:1}',()=>pick([{a:1},{a:1,x:2},{a:1,xx:1}])]];
+function type(d){if(process.env.NEW&&!r(4))return pick(T2).map((q,i)=>i?q:`(${q})`);const x=r(d>0?16:7);
  if(x===0)return pick([['string',()=>pick(['x','y',''])],['number',()=>pick([1,2,-1.5])],['boolean',()=>!r(2)]]);
  if(x<=2)return pick([['1',()=>1],['2',()=>2],['"x"',()=>'x'],['"y"',()=>'y'],['true',()=>true]]);
  if(x===3)return['null',()=>null];if(x===4)return['number',()=>1];if(x===5)return['string',()=>'x'];if(x===6)return pick([['unknown',()=>1],['object',()=>[]],['{}',()=>'x']]);
