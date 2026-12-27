@@ -1,0 +1,7 @@
+namespace bloodtype
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let tree = lava.parse(b"interface T { a?: string }", lava.Options { dialect: .TypeScript }) catch { _ => return 3 }
+    std.sys.Stdio.write_out("${tree.nodes().len()} nodes\n")?
+    0
+}

@@ -1,0 +1,53 @@
+namespace bloodtype
+
+/// The index of a node in `Model.nodes`.
+@derive(Copy)
+pub struct TypeId { pub at: u32 }
+
+/// One named field of an object type.
+pub struct FieldType {
+    pub name: str,
+    pub type: TypeId,
+    pub is_optional: bool,
+}
+
+/// One type. Types refer to each other by index, so recursive types need no pointers.
+pub enum TypeNode {
+    /// `any` and `unknown`.
+    Any,
+    /// `never`, `undefined`, `void`, `symbol` and `bigint`: no JSON value matches.
+    Never,
+    Null,
+    Bool,
+    Number,
+    Text,
+    /// `object`: objects and arrays.
+    NonPrimitive,
+    /// `{}`: everything but null.
+    NonNull,
+    BoolLiteral { value: bool },
+    NumberLiteral { value: f64 },
+    TextLiteral { value: str },
+    /// `rest` is the type of every field that is not named, from an index signature or `Record<string, T>`.
+    Object { fields: Vec<FieldType>, rest: Option<TypeId> },
+    Array { element: TypeId },
+    /// The first `required` of `items` must be there. `rest` follows them.
+    Tuple { items: Vec<TypeId>, required: u32, rest: Option<TypeId> },
+    /// `tag` is a field that has a different text literal in every member, if there is one.
+    Union { members: Vec<TypeId>, tag: Option<str> },
+    Intersection { members: Vec<TypeId> },
+}
+
+/// The chosen type and everything it reaches.
+pub struct Model {
+    pub nodes: Vec<TypeNode>,
+    pub root: TypeId,
+}
+
+/// Why a type cannot be used: the construct, and where it is.
+pub struct Refusal {
+    pub message: str,
+    pub file: str,
+    pub line: u32,
+    pub column: u32,
+}
