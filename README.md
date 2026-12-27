@@ -14,12 +14,18 @@ TypeScript types are gone when your program runs, so wrong data from an API, a l
 ## Use
 
 ```
-bloodtype check DATA --type NAME --from FILE.ts [--strict] [--max-errors N] [--format text|json] [--single-thread]
+bloodtype check DATA... --type NAME --from FILE.ts [--strict] [--max-errors N] [--format text|json] [--quiet] [--single-thread]
+bloodtype types --from FILE.ts
 ```
 
 - `DATA` is a `.json` file with one value, a `.jsonl` or `.ndjson` file with one value per line, or `-` for lines from standard input.
+- Several files are checked in the order given, with one total at the end. A file that cannot be read is reported, and the others are still checked.
+- Files with one value per line, and standard input, can be larger than memory: they are read in blocks of 64 MB. Only a single line has to fit in memory.
 - `--strict` also refuses fields that the type does not name.
-- Exit codes: 0 all match, 1 some do not, 2 wrong usage or unreadable file, 3 the type uses something not supported.
+- `--max-errors N` prints at most N errors, 20 if not given, for all files together. All values are still counted.
+- `--quiet` prints nothing and only sets the exit code. Only wrong usage is still explained.
+- `types` lists the types of a file, one per line, each with `ok` or the place and the reason why it is not supported. Its exit code is 0 if the file could be read, whatever the list says.
+- Exit codes: 0 all match, 1 some do not, 2 wrong usage or unreadable file, 3 the type uses something not supported. With several files the highest one counts.
 
 ## How fast
 

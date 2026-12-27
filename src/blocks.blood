@@ -1,0 +1,104 @@
+namespace bloodtype
+
+/// Whole lines at the start of `data`, up to `cut`. What follows is the start of the next line.
+struct Block { data: std.bytes.Bytes, cut: u64, next_at: u64, is_last: bool }
+
+/// Reads once: from the open file at `at`, or from standard input if there is no file. 0 is the end.
+fn read_piece(
+    file: Option<std.os.Fd>, at: u64, want: u64, mut into: std.bytes.Bytes,
+) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if file is .Some(fd) { return std.sys.Fs.read_at(fd, at, want, mut into)? }
+    std.sys.Stdio.read_in_max(mut into, want)?
+}
+
+/// Reads until there are about `size` bytes and at least one line end, or no more data.
+/// `start` is the start of the first line, without a line end.
+fn read_block(
+    file: Option<std.os.Fd>, at: u64, start: [u8], size: u64,
+) -> Block needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let next_at = at
+    let searched = start.len()
+    let goal = if searched < size { size } else { searched + size + 1u64 }
+    let data = std.bytes.Bytes.with_capacity(goal)
+    data.push_bytes(start)
+    while true {
+        while data.len() < goal {
+            let got = read_piece(file, next_at, goal - data.len(), mut data)?
+            if got == 0u64 {
+                let cut = data.len()
+                return Block { data: move data, cut, next_at, is_last: true }
+            }
+            next_at += got
+        }
+        if std.bytes.rfind_byte(data.view_of()[searched..data.len()], 0x0au8) is .Some(i) {
+            let cut = searched + i + 1u64
+            return Block { data: move data, cut, next_at, is_last: false }
+        }
+        // One line is longer than the block.
+        searched = data.len()
+        if searched > MAX_DATA_BYTES { fail std.sys.io(.Invalid, "") }
+        goal = searched * 2u64 + 1u64
+        data.reserve(goal - searched)
+    }
+    fail std.sys.io(.Invalid, "")
+}
+
+/// Opens a regular file. Anything else is refused, and a pipe without a writer does not hang.
+fn open_regular(path: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let kind = std.sys.Fs.stat_fd(fd)?.kind
+    if kind is .Dir { fail std.sys.io(.IsDir, path) }
+    if !(kind is .File) { fail std.sys.io(.Invalid, path) }
+    fd
+}
+
+/// Checks a file with one value per line, or standard input if `file` is `.None`, block by block.
+/// The next block is read while the last one is checked, so there are never more than two.
+fn check_blocks(
+    model: Model, file: Option<std.os.Fd>, name: str, w: Wish, sizes: Sizes, mut t: Tally,
+) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let block = read_block(file, 0u64, [], sizes.block)?
+    // The first block has a whole line or all data, so a byte order mark is never cut.
+    let from: u64 = if has_mark(block.data.view_of()) { 3 } else { 0 }
+    while !block.is_last {
+        let start = block.data.view_of()[block.cut..block.data.len()]
+        let next: Block = if w.single {
+            check_block(model, block.data.view_of()[from..block.cut], name, w, sizes.part, mut t)
+            read_block(file, block.next_at, start, sizes.block)?
+        } else {
+            scope {
+                let reader = fork { read_block(file, block.next_at, start, sizes.block)? }
+                check_block(model, block.data.view_of()[from..block.cut], name, w, sizes.part, mut t)
+                std.tasks.Task.join(move reader)?
+            }
+        }
+        block = move next
+        from = 0u64
+    }
+    check_block(model, block.data.view_of()[from..block.cut], name, w, sizes.part, mut t)
+}
+
+fn has_mark(data: [u8]) -> bool {
+    data.len() >= 3u64 && data[0] == 0xefu8 && data[1] == 0xbbu8 && data[2] == 0xbfu8
+}
+
+/// Checks whole lines, in parts on all cores, and adds the results in order.
+fn check_block(
+    model: Model, data: [u8], name: str, w: Wish, part_size: u64, mut t: Tally,
+) needs { std.sys.Stdio, std.tasks.Tasks } {
+    let spans = split_lines(data, if w.single { MAX_DATA_BYTES } else { part_size })
+    let now = Wish { max_errors: w.max_errors - t.shown, ..w.clone() }
+    let parts = std.tasks.par_map_dynamic(spans.view_of(), 1u64, |s| check_lines(model, data[s.from..s.to], now))
+    for i in 0u64..parts.len() {
+        t.add(parts[i], name, w)
+        // A part with very many errors stops early, so that they never fill the memory. Go on from there.
+        let from = spans[i].from + parts[i].end
+        while from < spans[i].to {
+            now.max_errors = w.max_errors - t.shown
+            let more = check_lines(model, data[from..spans[i].to], now)
+            t.add(more, name, w)
+            from += more.end
+        }
+    }
+}

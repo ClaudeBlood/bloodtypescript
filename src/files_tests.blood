@@ -1,0 +1,205 @@
+namespace bloodtype
+
+const WHOLE: Sizes = Sizes { block: 1000000, part: 1000000 }
+
+fn outcome(args: [str], sizes: Sizes, input: [u8]) -> (u8, str, str) needs { std.sys.Fs, std.tasks.Tasks } {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed(input)
+        let code = try { run(args, sizes)? } catch { _ => 99u8 }
+        let out = try { std.sys.Stdio.Capture.stdout_text()? } catch { _ => "bad text" }
+        let err = try { std.sys.Stdio.Capture.stderr_text()? } catch { _ => "bad text" }
+        (code, out, err)
+    }
+}
+
+/// Checks `data` as a file and as standard input with many block sizes, on all cores and on one.
+fn same_for_all_blocks(data: [u8]) -> bool needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    std.sys.Fs.write("d.jsonl", data.to_vec())?
+    for name in ["d.jsonl", "-"] {
+        let many: Vec<str> = ["check", name.clone(), "--type", "T", "--from", "t.ts"]
+        let one: Vec<str> = ["check", name.clone(), "--type", "T", "--from", "t.ts", "--single-thread"]
+        let (code, text, _) = outcome(many, WHOLE, data)
+        for block in 1u64..46u64 {
+            for part in [1u64, 9u64, 1000u64] {
+                let (c, o, _) = outcome(many, Sizes { block, part }, data)
+                if c != code || o != text { return false }
+            }
+            let (c, o, _) = outcome(one, Sizes { block, part: 9u64 }, data)
+            if c != code || o != text { return false }
+        }
+    }
+    true
+}
+
+test "line ends on every kind of block border" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.write("t.ts", b"interface T { a: number }".to_vec())?
+        assert same_for_all_blocks(b"")?
+        assert same_for_all_blocks(b"\n")?
+        assert same_for_all_blocks(b"\n\n\r\n")?
+        assert same_for_all_blocks(b"{\"a\":1}")?
+        assert same_for_all_blocks(b"{\"a\":1}\n{\"a\":\"x\"}\n{\"a\":2}\n{}\n")?
+        assert same_for_all_blocks(b"{\"a\":1}\r\n{\"a\":\"x\"}\r\n\r\n{\"a\":2}\r\n{}")?
+        assert same_for_all_blocks(b"\xef\xbb\xbf{\"a\":true}\n{\"a\":1}\n{\"a\":null}")?
+        assert same_for_all_blocks(b"\xef\xbb\xbf")?
+        assert same_for_all_blocks(b"\xef\xbb")?
+        // A mark that is not at the start is an error of its line.
+        assert same_for_all_blocks(b"{\"a\":1}\n\xef\xbb\xbf{\"a\":1}\n")?
+        // One line that is longer than many blocks, between short ones.
+        assert same_for_all_blocks(
+            b"{\"a\":1}\n{\"b\":\"0123456789012345678901234567890123456789012345678901234567890123456789\"}\n{\"a\":[]}\n",
+        )?
+    }
+}
+
+test "places after a block border" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.write("t.ts", b"interface T { a: number }".to_vec())?
+        std.sys.Fs.write("d.jsonl", b"\xef\xbb\xbf{\"a\":true}\n\n{\"a\":1}\r\n {\"a\":null}".to_vec())?
+        let (code, out, _) = outcome(["check", "d.jsonl", "--type", "T", "--from", "t.ts"], Sizes { block: 5u64, part: 3u64 }, b"")
+        assert code == 1
+        assert out == "d.jsonl:1:6: a: expected number, got boolean true\nd.jsonl:4:7: a: expected number, got null\n3 checked, 2 do not match T\n"
+    }
+}
+
+test "very many errors are all printed" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.write("t.ts", b"interface T { a: number }".to_vec())?
+        let data: std.bytes.Bytes = std.bytes.Bytes.new()
+        let want: std.bytes.Bytes = std.bytes.Bytes.new()
+        for i in 1u64..25001u64 {
+            data.push_str("{}\n")
+            want.push_str("d.jsonl:${i}:1: a: missing\n")
+        }
+        want.push_str("25000 checked, 25000 do not match T\n")
+        let text = std.bytes.Bytes.into_str(move want)?
+        std.sys.Fs.write("d.jsonl", std.bytes.Bytes.into_vec(move data))?
+        for sizes in [WHOLE, Sizes { block: 50000u64, part: 40000u64 }] {
+            let (code, out, _) = outcome(["check", "d.jsonl", "--type", "T", "--from", "t.ts", "--max-errors", "1000000"], sizes, b"")
+            assert code == 1
+            assert out == text
+        }
+        // The limit falls inside what is printed after a part stopped early.
+        let (_, out, _) = outcome(["check", "d.jsonl", "--type", "T", "--from", "t.ts", "--max-errors", "15000"], WHOLE, b"")
+        assert out.ends_with("d.jsonl:15000:1: a: missing\n... 10000 more errors\n25000 checked, 25000 do not match T\n")
+    }
+}
+
+test "several files" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.write("t.ts", b"interface T { a: number }".to_vec())?
+        std.sys.Fs.write("a.jsonl", b"{\"a\":1}\n{}\n".to_vec())?
+        std.sys.Fs.write("b.json", b"{\n\"a\":\"x\"}".to_vec())?
+        std.sys.Fs.write("c.ndjson", b"{\"a\":1}\n{\"a\":2}".to_vec())?
+        let (c1, o1, e1) = outcome(["check", "b.json", "a.jsonl", "--type", "T", "c.ndjson", "--from", "t.ts"], WHOLE, b"")
+        assert c1 == 1
+        assert o1 == "b.json:2:5: a: expected number, got string \"x\"\na.jsonl:2:1: a: missing\n5 checked, 2 do not match T\n"
+        assert e1 == ""
+        // One limit for all files.
+        let (_, o2, _) = outcome(["check", "b.json", "a.jsonl", "--type", "T", "--from", "t.ts", "--max-errors", "1"], WHOLE, b"")
+        assert o2 == "b.json:2:5: a: expected number, got string \"x\"\n... 1 more errors\n3 checked, 2 do not match T\n"
+        // A file that cannot be read is reported, and the others are still checked.
+        let (c3, o3, e3) = outcome(["check", "no.jsonl", "a.jsonl", "no.json", "--type", "T", "--from", "t.ts"], WHOLE, b"")
+        assert c3 == 2
+        assert o3 == "a.jsonl:2:1: a: missing\n2 checked, 1 do not match T, 2 files could not be read\n"
+        assert e3.contains("cannot read 'no.jsonl'")
+        assert e3.contains("cannot read 'no.json'")
+        let (c4, o4, _) = outcome(["check", "c.ndjson", "no.json", "--type", "T", "--from", "t.ts", "--format", "json"], WHOLE, b"")
+        assert c4 == 2
+        assert o4 == "{\"values\":2,\"bad\":0,\"errors\":0,\"unreadable\":1}\n"
+        let (c5, o5, _) = outcome(["check", "no.jsonl", "no.json", "--type", "T", "--from", "t.ts"], WHOLE, b"")
+        assert c5 == 2
+        assert o5 == ""
+        let (c6, o6, _) = outcome(["check", "c.ndjson", "-", "--type", "T", "--from", "t.ts"], WHOLE, b"{\"a\":0}\n[]\n")
+        assert c6 == 1
+        assert o6.starts_with("-:2:1: ")
+        assert o6.ends_with("4 checked, 1 do not match T\n")
+        let (c7, _, e7) = outcome(["check", "-", "-", "--type", "T", "--from", "t.ts"], WHOLE, b"")
+        assert c7 == 2
+        assert e7.contains("standard input can only be read once")
+    }
+}
+
+test "quiet keeps the exit code and prints nothing" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.write("t.ts", b"interface T { a: number }\ntype U = () => void".to_vec())?
+        std.sys.Fs.write("good.jsonl", b"{\"a\":1}\n".to_vec())?
+        std.sys.Fs.write("bad.json", b"{}".to_vec())?
+        let runs: Vec<(str, str, u8)> = [("good.jsonl", "T", 0u8), ("bad.json", "T", 1u8), ("no.json", "T", 2u8), ("good.jsonl", "U", 3u8)]
+        for r in runs {
+            for format in ["text", "json"] {
+                let (code, out, err) = outcome(
+                    ["check", r.0.clone(), "--quiet", "--type", r.1.clone(), "--from", "t.ts", "--format", format.clone()], WHOLE, b"",
+                )
+                assert code == r.2
+                assert out == ""
+                assert err == ""
+            }
+        }
+        let (code, out, err) = outcome(["check", "bad.json", "no.json", "good.jsonl", "--quiet", "--type", "T", "--from", "t.ts"], WHOLE, b"")
+        assert code == 2
+        assert out == ""
+        assert err == ""
+    }
+}
+
+test "types lists what a file has" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.write("t.ts", std.bytes.of_str(r#"import { Inner } from "./more";
+export interface User { id: number; inner: Inner }
+type Handler = () => void;
+interface User { name: string }
+export const limit = 3;
+export function f(): void {}
+enum Color { Red, Green }
+interface Page<T> { items: T[] }
+class Box {}
+export { Other as Renamed, value } from "./more";
+export * from "./more";
+export * from "./gone";
+type Last = User[];
+"#))?
+        std.sys.Fs.write("more.ts", std.bytes.of_str(r#"export interface Inner { a: string }
+export type Other = Inner | null;
+export const value = 1;
+interface Hidden { a: string }
+export * from "./t";
+"#))?
+        let (code, out, err) = outcome(["types", "--from", "t.ts"], WHOLE, b"")
+        assert code == 0
+        assert err == ""
+        let names: Vec<str> = []
+        for line in out.lines() {
+            let name = line.split(":")[0].clone()
+            names.push(name.clone())
+            if name == "*" { continue }
+            // The same answer as for a check with that type.
+            let problem = try { let _ = load_model("t.ts", name)?; "ok" } catch { e => e.text() }
+            assert line == "${name}: ${problem}"
+        }
+        assert std.text.join(names, " ") == "* User Handler Color Page Box Renamed Inner Other Last"
+        assert out.contains("User: ok\n")
+        assert out.contains("Handler: t.ts:3:16: ")
+        assert out.contains("Last: ok\n")
+    }
+}
+
+test "types that cannot be listed" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.write("bad.ts", b"interface {".to_vec())?
+        std.sys.Fs.write("none.ts", b"export const a = 1".to_vec())?
+        let (c1, o1, e1) = outcome(["types", "--from", "bad.ts"], WHOLE, b"")
+        assert c1 == 3
+        assert o1 == ""
+        assert e1.starts_with("bad.ts:1:")
+        let (c2, _, _) = outcome(["types", "--from", "no.ts"], WHOLE, b"")
+        assert c2 == 2
+        let (c3, o3, _) = outcome(["types", "--from", "none.ts"], WHOLE, b"")
+        assert c3 == 0
+        assert o3 == ""
+        let (c4, _, _) = outcome(["types"], WHOLE, b"")
+        assert c4 == 2
+        let (c5, _, _) = outcome(["types", "--from"], WHOLE, b"")
+        assert c5 == 2
+    }
+}
