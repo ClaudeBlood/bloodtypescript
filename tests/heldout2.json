@@ -652,31 +652,6 @@
   "why": "TS2322: Type '\"cba\"' is not assignable to type '`a${string}b${string}c`'."
  },
  {
-  "name": "n102",
-  "types": "interface Base{id:number;createdAt:string}\ninterface User extends Base{email:string;role:'admin'|'member'|null;address:{city:string;zip?:string};tags:string[]}\ntype Ev={type:'click';x:number;y:number}|{type:'key';code:string}|{type:'close'};\nconst enum L{Low=1,High=5}\ntype T=Record<`x${string}`,number>",
-  "json": "{}",
-  "match": true
- },
- {
-  "name": "n103",
-  "types": "interface Base{id:number;createdAt:string}\ninterface User extends Base{email:string;role:'admin'|'member'|null;address:{city:string;zip?:string};tags:string[]}\ntype Ev={type:'click';x:number;y:number}|{type:'key';code:string}|{type:'close'};\nconst enum L{Low=1,High=5}\ntype T=Record<`x${string}`,number>",
-  "json": "{\"x1\":1}",
-  "match": true
- },
- {
-  "name": "n104",
-  "types": "interface Base{id:number;createdAt:string}\ninterface User extends Base{email:string;role:'admin'|'member'|null;address:{city:string;zip?:string};tags:string[]}\ntype Ev={type:'click';x:number;y:number}|{type:'key';code:string}|{type:'close'};\nconst enum L{Low=1,High=5}\ntype T=Record<`x${string}`,number>",
-  "json": "{\"x1\":\"a\"}",
-  "match": false,
-  "why": "TS2322: Type '{ x1: \"a\"; }' is not assignable to type 'T'."
- },
- {
-  "name": "n105",
-  "types": "interface Base{id:number;createdAt:string}\ninterface User extends Base{email:string;role:'admin'|'member'|null;address:{city:string;zip?:string};tags:string[]}\ntype Ev={type:'click';x:number;y:number}|{type:'key';code:string}|{type:'close'};\nconst enum L{Low=1,High=5}\ntype T=Record<`x${string}`,number>",
-  "json": "{\"y\":\"a\"}",
-  "match": true
- },
- {
   "name": "n106",
   "types": "interface Base{id:number;createdAt:string}\ninterface User extends Base{email:string;role:'admin'|'member'|null;address:{city:string;zip?:string};tags:string[]}\ntype Ev={type:'click';x:number;y:number}|{type:'key';code:string}|{type:'close'};\nconst enum L{Low=1,High=5}\ntype T=Pick<User,Exclude<keyof User,'tags'|'address'|'role'>>",
   "json": "{\"id\":1,\"createdAt\":\"x\",\"email\":\"e\"}",

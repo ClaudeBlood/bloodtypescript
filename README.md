@@ -33,24 +33,24 @@ One 100 MB JSON Lines file, 392,803 nested values, two of them wrong. M4 MacBook
 
 | | Seconds |
 |---|---:|
-| **bloodtype** | **0.07** |
-| bloodtype, one core | 0.33 |
+| **bloodtype** | **0.045** |
+| bloodtype, one core | 0.22 |
 | A check written by hand, Node 22 | 0.44 |
-| typia 15.7.0, Node 22 | 0.46 |
+| typia 15.7.0, Node 22 | 0.45 |
 | Ajv 8.21.0, Node 22 | 0.49 |
 
 The Node programs use one core, and most of their time is `JSON.parse`. They also end up with objects that a program can use; bloodtype only says yes or no. Inside a running Node program, typia or Ajv is the better choice. One file and one Mac: measure your own.
 
-A `.json` file with a single value is checked on one core.
+A `.json` file that holds one big array is also checked on all cores: 0.05 s for the same data. Any other single value uses one core.
 
 ## How right
 
 The expected answers come from the TypeScript compiler (7.1.2, `strict`), not from us:
 
-- 106 cases written by hand, 47 of them after the checker was finished
-- 2,100 random pairs of a type and a value
+- 673 written cases, 168 of them made after the code they test was finished
+- 4,375 random pairs of a type and a value
 
-bloodtype agrees on all of them, except where it differs on purpose because this is data and not code:
+Cases with a type that bloodtype refuses are not counted. It agrees on all the others, except where it differs on purpose because this is data and not code:
 
 - a string enum accepts its values (`"admin"` for `Role.Admin`)
 - an object type accepts only JSON objects; the compiler lets `[1]` pass for `{ length: number }`
@@ -58,9 +58,9 @@ bloodtype agrees on all of them, except where it differs on purpose because this
 
 ## Types
 
-**Supported:** interfaces with `extends` and merging, aliases, object, array and tuple types, unions, intersections, literals, enums with constant values, index signatures with string keys, generics, recursive types, `Array`, `ReadonlyArray`, `Record`, `Partial`, `Required`, `Readonly`, `Pick`, `Omit`, and imports from relative paths.
+**Supported:** interfaces with `extends` and merging, aliases, object, array and tuple types, unions, intersections, literals, enums with constant values, index signatures with string keys, generics, recursive types, `Array`, `ReadonlyArray`, `Record`, `Partial`, `Required`, `Readonly`, `Pick`, `Omit`, `NonNullable`, `Exclude`, `Extract`, `keyof` of an object type, indexed access (`User["address"]`, `T[number]`), mapped types over text literals or `keyof`, template literal types (`` `id-${number}` ``), and imports from relative paths.
 
-**Refused, with the file and line:** conditional, mapped and template literal types, `keyof`, `typeof`, indexed access, classes, functions, `Date` and other global types, and types from packages. Nothing is ever treated as `any` because it was not understood.
+**Refused, with the file and line:** conditional types, `typeof`, mapped types with `as` or with template literals as keys, `keyof` of unions and arrays, `Uppercase` and the like, classes, functions, `Date` and other global types, and types from packages. `bloodtype types --from FILE.ts` shows which of your types work. Nothing is ever treated as `any` because it was not understood.
 
 Data nested more than 100 levels deep is an error. JSON Lines are read in blocks of 64 MB, so a file can be larger than your memory. A `.json` file is read whole.
 

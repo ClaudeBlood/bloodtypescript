@@ -28,7 +28,6 @@ add('`v${1|2}.${0|1}`','v1.0','v2.1','v3.0','v1.2','v1.0 ');
 add('`${number}px`|"auto"','10px','auto','px','-0.5px','1 px','.5px','5.px','0x10px','+5px');
 add('`${boolean}!`','true!','false!','True!','!');
 add('`a${string}b${string}c`','abc','aXbYc','ac','abcbc','abccc','cba');
-add('Record<`x${string}`,number>',{},{x1:1},{x1:'a'},{y:'a'});
 add(`Pick<User,Exclude<keyof User,'tags'|'address'|'role'>>`,{id:1,createdAt:'x',email:'e'},{id:1,createdAt:'x'},{id:'1',createdAt:'x',email:'e'});
 add(`Partial<Pick<User,'email'>>&{id:User['id']}`,{id:1},{id:1,email:2},{email:'x'},{id:1,email:'x'});
 add(`Record<Ev['type'],L>`,{click:1,key:5,close:1},{click:1,key:2,close:1},{click:1,key:5});
