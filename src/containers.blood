@@ -57,6 +57,10 @@ fn check_container(
         .Intersection { .. } => {
             check_intersection(model, id, mut c, mut p, opts, depth, type_depth, silent, lenient, mut errors, kind)
         },
+        .Pattern { parts } => {
+            let t = parts.view()
+            check_pattern(model, t.texts.view_of(), t.holes.view_of(), c, mut p, opts, silent, mut errors, kind, start)
+        },
         _ => STEP_MISMATCH,
     }
     if keep && step != STEP_SYNTAX { c.memo.insert(key, step) }
@@ -250,7 +254,7 @@ fn takes_kind(model: Model, id: TypeId, kind: std.json.Kind, depth: u64) -> bool
         .Null => kind is .Null,
         .Bool | .BoolLiteral { .. } => kind is .Bool,
         .Number | .NumberLiteral { .. } => kind is .Number,
-        .Text | .TextLiteral { .. } => kind is .Str,
+        .Text | .TextLiteral { .. } | .Pattern { .. } => kind is .Str,
         .NonPrimitive => (kind is .Object) || (kind is .Array),
         .NonNull => !(kind is .Null),
         .Object { .. } => kind is .Object,
@@ -292,6 +296,10 @@ fn describe(model: Model, id: TypeId, depth: u64) -> str {
             push_escaped_preview(mut out, vb, MAX_PREVIEW_CHARS)
             out.push_byte('"')
             out.into_str_lossy()
+        },
+        .Pattern { parts } => {
+            let t = parts.view()
+            describe_pattern(t.texts.view_of(), t.holes.view_of())
         },
         .Array { .. } | .Tuple { .. } => "array",
         .Intersection { members } => if members.len() == 1u64 { describe(model, members[0], depth + 1u64) } else { "object" },

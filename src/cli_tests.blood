@@ -38,7 +38,7 @@ test "the same output for every way of splitting" {
 
 test "exit codes and places" {
     provide { std.sys.MemFs, std.tasks.PoolTasks } {
-        let _ = std.sys.Fs.write("t.ts", b"interface T { a: number }\ntype U = keyof T".to_vec())?
+        let _ = std.sys.Fs.write("t.ts", b"interface T { a: number }\ntype U = T extends 1 ? 1 : 2".to_vec())?
         let _ = std.sys.Fs.write("good.json", b"\xef\xbb\xbf{\"a\":1}\n".to_vec())?
         let _ = std.sys.Fs.write("bad.json", b"{\n  \"a\": true\n}\n".to_vec())?
         let _ = std.sys.Fs.write("none.jsonl", b"\n".to_vec())?
@@ -50,7 +50,7 @@ test "exit codes and places" {
         assert o1 == "bad.json:2:8: a: expected number, got boolean true\n1 checked, 1 do not match T\n"
         let (c2, _, e2) = output(["check", "good.json", "--type", "U", "--from", "t.ts"], 10u64)
         assert c2 == 3
-        assert e2 == "t.ts:2:10: keyof and unique symbol are not supported\n"
+        assert e2 == "t.ts:2:10: a conditional type is not supported\n"
         let (c3, _, _) = output(["check", "nope.json", "--type", "T", "--from", "t.ts"], 10u64)
         assert c3 == 2
         let (c4, _, _) = output(["check", "good.json", "--type", "Nope", "--from", "t.ts"], 10u64)

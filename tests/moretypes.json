@@ -1,0 +1,2899 @@
+[
+ {
+  "name": "real user 1",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype T = User",
+  "json": "{\"id\":\"usr_1\",\"parentId\":null,\"address\":{\"city\":\"x\",\"zip\":\"12\"},\"roles\":[\"admin\"],\"sortBy\":\"roles\"}",
+  "match": true
+ },
+ {
+  "name": "real user 2",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype T = User",
+  "json": "{\"id\":\"usr_1\",\"parentId\":\"x_1\",\"address\":{\"city\":\"x\"},\"roles\":[]}",
+  "match": false,
+  "why": "TS2322: Type '{ id: \"usr_1\"; parentId: \"x_1\"; address: { city: \"x\"; }; roles: []; }' is not assignable to type 'User'."
+ },
+ {
+  "name": "real user 3",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype T = User",
+  "json": "{\"id\":\"u1\",\"parentId\":null,\"address\":{\"city\":\"x\"},\"roles\":[]}",
+  "match": false,
+  "why": "TS2322: Type '{ id: \"u1\"; parentId: null; address: { city: \"x\"; }; roles: []; }' is not assignable to type 'User'."
+ },
+ {
+  "name": "real user 4",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype T = User",
+  "json": "{\"id\":\"usr_\",\"parentId\":\"usr_\",\"address\":{\"city\":\"x\",\"zip\":\"a\"},\"roles\":[]}",
+  "match": false,
+  "why": "TS2322: Type '{ id: \"usr_\"; parentId: \"usr_\"; address: { city: \"x\"; zip: \"a\"; }; roles: []; }' is not assignable to type 'User'."
+ },
+ {
+  "name": "real user 5",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype T = User",
+  "json": "{\"id\":\"usr_\",\"parentId\":\"usr_\",\"address\":{\"city\":\"x\"},\"roles\":[],\"sortBy\":\"name\"}",
+  "match": false,
+  "why": "TS2322: Type '{ id: \"usr_\"; parentId: \"usr_\"; address: { city: \"x\"; }; roles: []; sortBy: \"name\"; }' is not assignable to type 'User'."
+ },
+ {
+  "name": "real nested access 1",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype T = { city: User[\"address\"][\"city\"]; role: User[\"roles\"][number] }",
+  "json": "{\"city\":\"x\",\"role\":\"guest\"}",
+  "match": true
+ },
+ {
+  "name": "real nested access 2",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype T = { city: User[\"address\"][\"city\"]; role: User[\"roles\"][number] }",
+  "json": "{\"city\":\"x\",\"role\":\"root\"}",
+  "match": false,
+  "why": "TS2322: Type '{ city: \"x\"; role: \"root\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "real nested access 3",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype T = { city: User[\"address\"][\"city\"]; role: User[\"roles\"][number] }",
+  "json": "{\"city\":1,\"role\":\"guest\"}",
+  "match": false,
+  "why": "TS2322: Type '{ city: 1; role: \"guest\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "real event kinds 1",
+  "types": "type Event =\n  | { type: \"created\"; at: number; by: string }\n  | { type: \"deleted\"; at: number; reason?: string }\n  | { type: \"ping\" };\ntype T = Event[\"type\"][]",
+  "json": "[\"ping\",\"created\"]",
+  "match": true
+ },
+ {
+  "name": "real event kinds 2",
+  "types": "type Event =\n  | { type: \"created\"; at: number; by: string }\n  | { type: \"deleted\"; at: number; reason?: string }\n  | { type: \"ping\" };\ntype T = Event[\"type\"][]",
+  "json": "[\"pong\"]",
+  "match": false,
+  "why": "TS2322: Type '[\"pong\"]' is not assignable to type 'T'."
+ },
+ {
+  "name": "real extract event 1",
+  "types": "type Event =\n  | { type: \"created\"; at: number; by: string }\n  | { type: \"deleted\"; at: number; reason?: string }\n  | { type: \"ping\" };\ntype T = Extract<Event, { type: \"created\" | \"ping\" }>",
+  "json": "{\"type\":\"created\",\"at\":1,\"by\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "real extract event 2",
+  "types": "type Event =\n  | { type: \"created\"; at: number; by: string }\n  | { type: \"deleted\"; at: number; reason?: string }\n  | { type: \"ping\" };\ntype T = Extract<Event, { type: \"created\" | \"ping\" }>",
+  "json": "{\"type\":\"ping\"}",
+  "match": true
+ },
+ {
+  "name": "real extract event 3",
+  "types": "type Event =\n  | { type: \"created\"; at: number; by: string }\n  | { type: \"deleted\"; at: number; reason?: string }\n  | { type: \"ping\" };\ntype T = Extract<Event, { type: \"created\" | \"ping\" }>",
+  "json": "{\"type\":\"deleted\",\"at\":1}",
+  "match": false,
+  "why": "TS2322: Type '{ type: \"deleted\"; at: 1; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "real exclude event 1",
+  "types": "type Event =\n  | { type: \"created\"; at: number; by: string }\n  | { type: \"deleted\"; at: number; reason?: string }\n  | { type: \"ping\" };\ntype T = Exclude<Event, { type: \"ping\" }>[\"at\"]",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "real exclude event 2",
+  "types": "type Event =\n  | { type: \"created\"; at: number; by: string }\n  | { type: \"deleted\"; at: number; reason?: string }\n  | { type: \"ping\" };\ntype T = Exclude<Event, { type: \"ping\" }>[\"at\"]",
+  "json": "\"x\"",
+  "match": false,
+  "why": "TS2322: Type 'string' is not assignable to type 'number'."
+ },
+ {
+  "name": "real flags 1",
+  "types": "type Lang = \"en\" | \"de\";\ntype Flags = { readonly [K in Lang]: boolean };\ntype Texts<T extends string> = { [K in T]?: `${K}:${string}` };\ntype T = Flags",
+  "json": "{\"en\":true,\"de\":false}",
+  "match": true
+ },
+ {
+  "name": "real flags 2",
+  "types": "type Lang = \"en\" | \"de\";\ntype Flags = { readonly [K in Lang]: boolean };\ntype Texts<T extends string> = { [K in T]?: `${K}:${string}` };\ntype T = Flags",
+  "json": "{\"en\":true}",
+  "match": false,
+  "why": "TS2741: Property 'de' is missing in type '{ en: true; }' but required in type 'Flags'."
+ },
+ {
+  "name": "real flags 3",
+  "types": "type Lang = \"en\" | \"de\";\ntype Flags = { readonly [K in Lang]: boolean };\ntype Texts<T extends string> = { [K in T]?: `${K}:${string}` };\ntype T = Flags",
+  "json": "{\"en\":true,\"de\":1}",
+  "match": false,
+  "why": "TS2322: Type '{ en: true; de: 1; }' is not assignable to type 'Flags'."
+ },
+ {
+  "name": "real texts 1",
+  "types": "type Lang = \"en\" | \"de\";\ntype Flags = { readonly [K in Lang]: boolean };\ntype Texts<T extends string> = { [K in T]?: `${K}:${string}` };\ntype T = Texts<Lang> & { v: 1 }",
+  "json": "{\"v\":1}",
+  "match": true
+ },
+ {
+  "name": "real texts 2",
+  "types": "type Lang = \"en\" | \"de\";\ntype Flags = { readonly [K in Lang]: boolean };\ntype Texts<T extends string> = { [K in T]?: `${K}:${string}` };\ntype T = Texts<Lang> & { v: 1 }",
+  "json": "{\"v\":1,\"en\":\"en:hello\"}",
+  "match": true
+ },
+ {
+  "name": "real texts 3",
+  "types": "type Lang = \"en\" | \"de\";\ntype Flags = { readonly [K in Lang]: boolean };\ntype Texts<T extends string> = { [K in T]?: `${K}:${string}` };\ntype T = Texts<Lang> & { v: 1 }",
+  "json": "{\"v\":1,\"en\":\"de:hello\"}",
+  "match": false,
+  "why": "TS2322: Type '{ v: 1; en: \"de:hello\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "real texts 4",
+  "types": "type Lang = \"en\" | \"de\";\ntype Flags = { readonly [K in Lang]: boolean };\ntype Texts<T extends string> = { [K in T]?: `${K}:${string}` };\ntype T = Texts<Lang> & { v: 1 }",
+  "json": "{\"v\":1,\"de\":null}",
+  "match": false,
+  "why": "TS2322: Type '{ v: 1; de: null; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "real nullable map 1",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype Nullable<X> = { [K in keyof X]: X[K] | null };\ntype T = Nullable<Address>",
+  "json": "{\"city\":null}",
+  "match": true
+ },
+ {
+  "name": "real nullable map 2",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype Nullable<X> = { [K in keyof X]: X[K] | null };\ntype T = Nullable<Address>",
+  "json": "{\"city\":null,\"zip\":null}",
+  "match": true
+ },
+ {
+  "name": "real nullable map 3",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype Nullable<X> = { [K in keyof X]: X[K] | null };\ntype T = Nullable<Address>",
+  "json": "{\"zip\":null}",
+  "match": false,
+  "why": "TS2741: Property 'city' is missing in type '{ zip: null; }' but required in type 'Nullable<Address>'."
+ },
+ {
+  "name": "real nullable map 4",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype Nullable<X> = { [K in keyof X]: X[K] | null };\ntype T = Nullable<Address>",
+  "json": "{\"city\":\"x\",\"zip\":\"x\"}",
+  "match": false,
+  "why": "TS2322: Type '{ city: \"x\"; zip: \"x\"; }' is not assignable to type 'Nullable<Address>'."
+ },
+ {
+  "name": "real concrete 1",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype Concrete<X> = { [K in keyof X]-?: NonNullable<X[K]> };\ntype T = Concrete<Address>",
+  "json": "{\"city\":\"x\",\"zip\":\"1\"}",
+  "match": true
+ },
+ {
+  "name": "real concrete 2",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype Concrete<X> = { [K in keyof X]-?: NonNullable<X[K]> };\ntype T = Concrete<Address>",
+  "json": "{\"city\":\"x\"}",
+  "match": false,
+  "why": "TS2741: Property 'zip' is missing in type '{ city: \"x\"; }' but required in type 'Concrete<Address>'."
+ },
+ {
+  "name": "real concrete 3",
+  "types": "interface Address {\n  city: string;\n  zip?: `${number}`;\n}\ninterface User {\n  id: `usr_${string}`;\n  parentId: User[\"id\"] | null;\n  address: Address;\n  roles: readonly (\"admin\" | \"guest\")[];\n  sortBy?: keyof User;\n}\ntype Concrete<X> = { [K in keyof X]-?: NonNullable<X[K]> };\ntype T = Concrete<Address>",
+  "json": "{\"city\":null,\"zip\":\"1\"}",
+  "match": false,
+  "why": "TS2322: Type '{ city: null; zip: \"1\"; }' is not assignable to type 'Concrete<Address>'."
+ },
+ {
+  "name": "real routes 1",
+  "types": "type Method = \"GET\" | \"POST\";\ntype T = { [R in `${Method} /${\"users\" | \"posts\"}`]?: number } & { base: `http${\"s\" | \"\"}://${string}.${string}` }",
+  "json": "{\"base\":\"https://a.b\"}",
+  "match": true
+ },
+ {
+  "name": "real routes 2",
+  "types": "type Method = \"GET\" | \"POST\";\ntype T = { [R in `${Method} /${\"users\" | \"posts\"}`]?: number } & { base: `http${\"s\" | \"\"}://${string}.${string}` }",
+  "json": "{\"base\":\"http://ab\"}",
+  "match": false,
+  "why": "TS2322: Type '{ base: \"http://ab\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "real routes 3",
+  "types": "type Method = \"GET\" | \"POST\";\ntype T = { [R in `${Method} /${\"users\" | \"posts\"}`]?: number } & { base: `http${\"s\" | \"\"}://${string}.${string}` }",
+  "json": "{\"base\":\"http://a.b\",\"GET /users\":1}",
+  "match": true
+ },
+ {
+  "name": "real routes 4",
+  "types": "type Method = \"GET\" | \"POST\";\ntype T = { [R in `${Method} /${\"users\" | \"posts\"}`]?: number } & { base: `http${\"s\" | \"\"}://${string}.${string}` }",
+  "json": "{\"base\":\"http://a.b\",\"POST /posts\":\"x\"}",
+  "match": false,
+  "why": "TS2322: Type '{ base: \"http://a.b\"; \"POST /posts\": \"x\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "real routes 5",
+  "types": "type Method = \"GET\" | \"POST\";\ntype T = { [R in `${Method} /${\"users\" | \"posts\"}`]?: number } & { base: `http${\"s\" | \"\"}://${string}.${string}` }",
+  "json": "{\"base\":\"ftp://a.b\"}",
+  "match": false,
+  "why": "TS2322: Type '{ base: \"ftp://a.b\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "real versions 1",
+  "types": "type T = `v${number}.${number}.${number}`",
+  "json": "\"v1.2.3\"",
+  "match": true
+ },
+ {
+  "name": "real versions 2",
+  "types": "type T = `v${number}.${number}.${number}`",
+  "json": "\"v1.2\"",
+  "match": false,
+  "why": "TS2322: Type '\"v1.2\"' is not assignable to type '`v${number}.${number}.${number}`'."
+ },
+ {
+  "name": "real versions 3",
+  "types": "type T = `v${number}.${number}.${number}`",
+  "json": "\"v1.2.x\"",
+  "match": false,
+  "why": "TS2322: Type '\"v1.2.x\"' is not assignable to type '`v${number}.${number}.${number}`'."
+ },
+ {
+  "name": "real versions 4",
+  "types": "type T = `v${number}.${number}.${number}`",
+  "json": "\"v1.2.3.4\"",
+  "match": true
+ },
+ {
+  "name": "real versions 5",
+  "types": "type T = `v${number}.${number}.${number}`",
+  "json": "\"1.2.3\"",
+  "match": false,
+  "why": "TS2322: Type '\"1.2.3\"' is not assignable to type '`v${number}.${number}.${number}`'."
+ },
+ {
+  "name": "real merged generic 1",
+  "types": "interface Page<X> { items: X[] }\ninterface Page<X> { next: X | null }\ntype T = Page<{ id: number }>",
+  "json": "{\"items\":[{\"id\":1}],\"next\":null}",
+  "match": true
+ },
+ {
+  "name": "real merged generic 2",
+  "types": "interface Page<X> { items: X[] }\ninterface Page<X> { next: X | null }\ntype T = Page<{ id: number }>",
+  "json": "{\"items\":[{\"id\":1}],\"next\":{\"id\":\"2\"}}",
+  "match": false,
+  "why": "TS2322: Type '{ items: [{ id: 1; }]; next: { id: \"2\"; }; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "real merged generic 3",
+  "types": "interface Page<X> { items: X[] }\ninterface Page<X> { next: X | null }\ntype T = Page<{ id: number }>",
+  "json": "{\"items\":[{\"id\":1}]}",
+  "match": false,
+  "why": "TS2322: Type '{ items: [{ id: 1; }]; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "real merged generic 4",
+  "types": "interface Page<X> { items: X[] }\ninterface Page<X> { next: X | null }\ntype T = Page<{ id: number }>",
+  "json": "{\"next\":null,\"items\":[1]}",
+  "match": false,
+  "why": "TS2322: Type '{ next: null; items: [1]; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "no fields left record 1",
+  "types": "type T = Record<Exclude<\"a\", \"a\">, 1>",
+  "json": "\"x\"",
+  "match": true
+ },
+ {
+  "name": "no fields left record 2",
+  "types": "type T = Record<Exclude<\"a\", \"a\">, 1>",
+  "json": "{\"b\":1}",
+  "match": true
+ },
+ {
+  "name": "no fields left record 3",
+  "types": "type T = Record<Exclude<\"a\", \"a\">, 1>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'T'."
+ },
+ {
+  "name": "no fields left pick 1",
+  "types": "type T = Pick<{ a: 1 }, Exclude<\"a\", \"a\">>",
+  "json": "\"x\"",
+  "match": true
+ },
+ {
+  "name": "no fields left pick 2",
+  "types": "type T = Pick<{ a: 1 }, Exclude<\"a\", \"a\">>",
+  "json": "{\"b\":1}",
+  "match": true
+ },
+ {
+  "name": "no fields left pick 3",
+  "types": "type T = Pick<{ a: 1 }, Exclude<\"a\", \"a\">>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'T'."
+ },
+ {
+  "name": "no fields left omit 1",
+  "types": "type T = Omit<{ a: 1 }, keyof { a: 1 }>",
+  "json": "\"x\"",
+  "match": true
+ },
+ {
+  "name": "no fields left omit 2",
+  "types": "type T = Omit<{ a: 1 }, keyof { a: 1 }>",
+  "json": "{\"b\":1}",
+  "match": true
+ },
+ {
+  "name": "no fields left omit 3",
+  "types": "type T = Omit<{ a: 1 }, keyof { a: 1 }>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'T'."
+ },
+ {
+  "name": "no fields left partial 1",
+  "types": "type T = Partial<Omit<{ a: 1 }, \"a\">>",
+  "json": "\"x\"",
+  "match": true
+ },
+ {
+  "name": "no fields left partial 2",
+  "types": "type T = Partial<Omit<{ a: 1 }, \"a\">>",
+  "json": "{\"b\":1}",
+  "match": true
+ },
+ {
+  "name": "no fields left partial 3",
+  "types": "type T = Partial<Omit<{ a: 1 }, \"a\">>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'Partial<Omit<{ a: 1; }, \"a\">>'."
+ },
+ {
+  "name": "no fields left merged 1",
+  "types": "type T = Omit<{ a: 1 }, \"a\"> & { b: 1 }",
+  "json": "\"x\"",
+  "match": false,
+  "why": "TS2322: Type 'string' is not assignable to type 'T'."
+ },
+ {
+  "name": "no fields left merged 2",
+  "types": "type T = Omit<{ a: 1 }, \"a\"> & { b: 1 }",
+  "json": "{\"b\":1}",
+  "match": true
+ },
+ {
+  "name": "no fields left merged 3",
+  "types": "type T = Omit<{ a: 1 }, \"a\"> & { b: 1 }",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'T'."
+ },
+ {
+  "name": "tiny numbers 1",
+  "types": "type T = `${number}`",
+  "json": "\"1e-400\"",
+  "match": true
+ },
+ {
+  "name": "tiny numbers 2",
+  "types": "type T = `${number}`",
+  "json": "\"4e-324\"",
+  "match": true
+ },
+ {
+  "name": "tiny numbers 3",
+  "types": "type T = `${number}`",
+  "json": "\"0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001\"",
+  "match": true
+ },
+ {
+  "name": "tiny numbers 4",
+  "types": "type T = `${number}`",
+  "json": "\"10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e-400\"",
+  "match": true
+ },
+ {
+  "name": "tiny numbers 5",
+  "types": "type T = `${number}`",
+  "json": "\"10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"",
+  "match": false,
+  "why": "TS2322: Type '\"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000...' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "constraint once 1",
+  "types": "interface G<X extends string> { a: X }\ninterface G<X> { b: X }\ntype T = G<\"a\">",
+  "json": "{\"a\":\"a\",\"b\":\"a\"}",
+  "match": true
+ },
+ {
+  "name": "constraint once 2",
+  "types": "interface G<X extends string> { a: X }\ninterface G<X> { b: X }\ntype T = G<\"a\">",
+  "json": "{\"a\":\"a\",\"b\":\"b\"}",
+  "match": false,
+  "why": "TS2322: Type '{ a: \"a\"; b: \"b\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "template 1",
+  "types": "type T=`${number}`",
+  "json": "\"1\"",
+  "match": true
+ },
+ {
+  "name": "template 2",
+  "types": "type T=`${number}`",
+  "json": "\" 1 \"",
+  "match": true
+ },
+ {
+  "name": "template 3",
+  "types": "type T=`${number}`",
+  "json": "\"\"",
+  "match": false,
+  "why": "TS2322: Type '\"\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 4",
+  "types": "type T=`${number}`",
+  "json": "\" \"",
+  "match": true
+ },
+ {
+  "name": "template 5",
+  "types": "type T=`${number}`",
+  "json": "\"0x1F\"",
+  "match": true
+ },
+ {
+  "name": "template 6",
+  "types": "type T=`${number}`",
+  "json": "\"0X1f\"",
+  "match": true
+ },
+ {
+  "name": "template 7",
+  "types": "type T=`${number}`",
+  "json": "\"1e400\"",
+  "match": false,
+  "why": "TS2322: Type '\"1e400\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 8",
+  "types": "type T=`${number}`",
+  "json": "\"1_000\"",
+  "match": false,
+  "why": "TS2322: Type '\"1_000\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 9",
+  "types": "type T=`${number}`",
+  "json": "\"+1\"",
+  "match": true
+ },
+ {
+  "name": "template 10",
+  "types": "type T=`${number}`",
+  "json": "\"-0x1\"",
+  "match": false,
+  "why": "TS2322: Type '\"-0x1\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 11",
+  "types": "type T=`${number}`",
+  "json": "\".\"",
+  "match": false,
+  "why": "TS2322: Type '\".\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 12",
+  "types": "type T=`${number}`",
+  "json": "\"Infinity\"",
+  "match": false,
+  "why": "TS2322: Type '\"Infinity\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 13",
+  "types": "type T=`${number}`",
+  "json": "\"-\"",
+  "match": false,
+  "why": "TS2322: Type '\"-\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 14",
+  "types": "type T=`${number}`",
+  "json": "\"1e\"",
+  "match": false,
+  "why": "TS2322: Type '\"1e\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 15",
+  "types": "type T=`${number}`",
+  "json": "\" 1\"",
+  "match": true
+ },
+ {
+  "name": "template 16",
+  "types": "type T=`${number}`",
+  "json": "\"1\"",
+  "match": false,
+  "why": "TS2322: Type '\"\\u00851\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 17",
+  "types": "type T=`${number}`",
+  "json": "\"0b102\"",
+  "match": false,
+  "why": "TS2322: Type '\"0b102\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 18",
+  "types": "type T=`${number}`",
+  "json": "\"0b10\"",
+  "match": true
+ },
+ {
+  "name": "template 19",
+  "types": "type T=`${number}`",
+  "json": "\"0o17\"",
+  "match": true
+ },
+ {
+  "name": "template 20",
+  "types": "type T=`${number}`",
+  "json": "\"᠎1\"",
+  "match": false,
+  "why": "TS2322: Type '\"᠎1\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 21",
+  "types": "type T=`${number}`",
+  "json": "\"﻿1\"",
+  "match": true
+ },
+ {
+  "name": "template 22",
+  "types": "type T=`${number}`",
+  "json": "\".5\"",
+  "match": true
+ },
+ {
+  "name": "template 23",
+  "types": "type T=`${number}`",
+  "json": "\"5.\"",
+  "match": true
+ },
+ {
+  "name": "template 24",
+  "types": "type T=`${number}`",
+  "json": "\"-.5e-3\"",
+  "match": true
+ },
+ {
+  "name": "template 25",
+  "types": "type T=`${number}`",
+  "json": "\"007\"",
+  "match": true
+ },
+ {
+  "name": "template 26",
+  "types": "type T=`${number}`",
+  "json": "\"1n\"",
+  "match": false,
+  "why": "TS2322: Type '\"1n\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 27",
+  "types": "type T=`${number}`",
+  "json": "\"0x\"",
+  "match": false,
+  "why": "TS2322: Type '\"0x\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 28",
+  "types": "type T=`${number}`",
+  "json": "\"\\t\"",
+  "match": true
+ },
+ {
+  "name": "template 29",
+  "types": "type T=`${number}`",
+  "json": "\"1e308\"",
+  "match": true
+ },
+ {
+  "name": "template 30",
+  "types": "type T=`${number}`",
+  "json": "\"NaN\"",
+  "match": false,
+  "why": "TS2322: Type '\"NaN\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 31",
+  "types": "type T=`${number}`",
+  "json": "\"- 1\"",
+  "match": false,
+  "why": "TS2322: Type '\"- 1\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 32",
+  "types": "type T=`${number}`",
+  "json": "\"1E+5\"",
+  "match": true
+ },
+ {
+  "name": "template 33",
+  "types": "type T=`${number}`",
+  "json": "\" 1\"",
+  "match": true
+ },
+ {
+  "name": "template 34",
+  "types": "type T=`${number}`",
+  "json": "\"-0\"",
+  "match": true
+ },
+ {
+  "name": "template 35",
+  "types": "type T=`${number}`",
+  "json": "\"1\\u0000\"",
+  "match": false,
+  "why": "TS2322: Type '\"1\\0\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 36",
+  "types": "type T=`${number}`",
+  "json": "\"0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"",
+  "match": true
+ },
+ {
+  "name": "template 37",
+  "types": "type T=`${number}`",
+  "json": "\"0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"",
+  "match": false,
+  "why": "TS2322: Type '\"0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 38",
+  "types": "type T=`${number}`",
+  "json": "\"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001\"",
+  "match": true
+ },
+ {
+  "name": "template 39",
+  "types": "type T=`${number}`",
+  "json": "\"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"",
+  "match": false,
+  "why": "TS2322: Type '\"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 40",
+  "types": "type T=`${number}`",
+  "json": "\"1.7976931348623157e308\"",
+  "match": true
+ },
+ {
+  "name": "template 41",
+  "types": "type T=`${number}`",
+  "json": "\"1.7976931348623159e308\"",
+  "match": false,
+  "why": "TS2322: Type '\"1.7976931348623159e308\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 42",
+  "types": "type T=`${number}`",
+  "json": "\"1e-99999999999999999999\"",
+  "match": true
+ },
+ {
+  "name": "template 43",
+  "types": "type T=`${number}`",
+  "json": "\"0e99999999999999999999\"",
+  "match": true
+ },
+ {
+  "name": "template 44",
+  "types": "type T=`${number}`",
+  "json": "\"1e99999999999999999999\"",
+  "match": false,
+  "why": "TS2322: Type '\"1e99999999999999999999\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 45",
+  "types": "type T=`${number}`",
+  "json": "\"1 2\"",
+  "match": false,
+  "why": "TS2322: Type '\"1 2\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 46",
+  "types": "type T=`${number}`",
+  "json": "\"0b\"",
+  "match": false,
+  "why": "TS2322: Type '\"0b\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 47",
+  "types": "type T=`${number}`",
+  "json": "\"0B1\"",
+  "match": true
+ },
+ {
+  "name": "template 48",
+  "types": "type T=`${number}`",
+  "json": "\"1.e5\"",
+  "match": true
+ },
+ {
+  "name": "template 49",
+  "types": "type T=`${number}`",
+  "json": "\".e5\"",
+  "match": false,
+  "why": "TS2322: Type '\".e5\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 50",
+  "types": "type T=`${number}`",
+  "json": "\"1.2.3\"",
+  "match": false,
+  "why": "TS2322: Type '\"1.2.3\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 51",
+  "types": "type T=`${number}`",
+  "json": "\"​1\"",
+  "match": false,
+  "why": "TS2322: Type '\"​1\"' is not assignable to type '`${number}`'."
+ },
+ {
+  "name": "template 52",
+  "types": "type T=`${number}`",
+  "json": "\"　1\"",
+  "match": true
+ },
+ {
+  "name": "template 53",
+  "types": "type T=`${number}`",
+  "json": "\"1e000000000000000000005\"",
+  "match": true
+ },
+ {
+  "name": "template 54",
+  "types": "type T=`${string}${string}${string}`",
+  "json": "\"\"",
+  "match": true
+ },
+ {
+  "name": "template 55",
+  "types": "type T=`${string}${string}${string}`",
+  "json": "\"a\"",
+  "match": true
+ },
+ {
+  "name": "template 56",
+  "types": "type T=`${string}${string}${string}`",
+  "json": "\"é\"",
+  "match": true
+ },
+ {
+  "name": "template 57",
+  "types": "type T=`${string}${string}${string}`",
+  "json": "\"😀\"",
+  "match": true
+ },
+ {
+  "name": "template 58",
+  "types": "type T=`${string}${string}${string}`",
+  "json": "\"ab\"",
+  "match": true
+ },
+ {
+  "name": "template 59",
+  "types": "type T=`${string}${number}`",
+  "json": "\"a1\"",
+  "match": true
+ },
+ {
+  "name": "template 60",
+  "types": "type T=`${string}${number}`",
+  "json": "\"ab1\"",
+  "match": false,
+  "why": "TS2322: Type '\"ab1\"' is not assignable to type '`${string}${number}`'."
+ },
+ {
+  "name": "template 61",
+  "types": "type T=`${string}${number}`",
+  "json": "\"é1\"",
+  "match": true
+ },
+ {
+  "name": "template 62",
+  "types": "type T=`${string}${number}`",
+  "json": "\"😀1\"",
+  "match": true
+ },
+ {
+  "name": "template 63",
+  "types": "type T=`${string}${number}`",
+  "json": "\"1\"",
+  "match": false,
+  "why": "TS2322: Type '\"1\"' is not assignable to type '`${string}${number}`'."
+ },
+ {
+  "name": "template 64",
+  "types": "type T=`${string}${number}`",
+  "json": "\"12\"",
+  "match": true
+ },
+ {
+  "name": "template 65",
+  "types": "type T=`${string}-${number}`",
+  "json": "\"a-1\"",
+  "match": true
+ },
+ {
+  "name": "template 66",
+  "types": "type T=`${string}-${number}`",
+  "json": "\"a-b-1\"",
+  "match": false,
+  "why": "TS2322: Type '\"a-b-1\"' is not assignable to type '`${string}-${number}`'."
+ },
+ {
+  "name": "template 67",
+  "types": "type T=`${string}-${number}`",
+  "json": "\"-1\"",
+  "match": true
+ },
+ {
+  "name": "template 68",
+  "types": "type T=`${string}-${number}`",
+  "json": "\"--1\"",
+  "match": true
+ },
+ {
+  "name": "template 69",
+  "types": "type T=`${string}.${string}.x`",
+  "json": "\"a.b.x\"",
+  "match": true
+ },
+ {
+  "name": "template 70",
+  "types": "type T=`${string}.${string}.x`",
+  "json": "\"a.x\"",
+  "match": false,
+  "why": "TS2322: Type '\"a.x\"' is not assignable to type '`${string}.${string}.x`'."
+ },
+ {
+  "name": "template 71",
+  "types": "type T=`${string}.${string}.x`",
+  "json": "\"a..x\"",
+  "match": true
+ },
+ {
+  "name": "template 72",
+  "types": "type T=`${string}.${string}.x`",
+  "json": "\"..x\"",
+  "match": true
+ },
+ {
+  "name": "template 73",
+  "types": "type T=`${string}.${string}.x`",
+  "json": "\".x\"",
+  "match": false,
+  "why": "TS2322: Type '\".x\"' is not assignable to type '`${string}.${string}.x`'."
+ },
+ {
+  "name": "template 74",
+  "types": "interface X{a?:\"p\";b:\"q\"} type T=`${X[\"a\"]}`",
+  "json": "\"undefined\"",
+  "match": true
+ },
+ {
+  "name": "template 75",
+  "types": "interface X{a?:\"p\";b:\"q\"} type T=`${X[\"a\"]}`",
+  "json": "\"p\"",
+  "match": true
+ },
+ {
+  "name": "template 76",
+  "types": "type X=Required<{a?:\"p\"|undefined;b:\"q\"|undefined}>; type T=`${X[\"a\"]}`",
+  "json": "\"undefined\"",
+  "match": false,
+  "why": "TS2322: Type '\"undefined\"' is not assignable to type '\"p\"'."
+ },
+ {
+  "name": "template 77",
+  "types": "type X=Required<{a?:\"p\"|undefined;b:\"q\"|undefined}>; type T=`${X[\"a\"]}`",
+  "json": "\"p\"",
+  "match": true
+ },
+ {
+  "name": "template 78",
+  "types": "type X=Required<{a?:\"p\"|undefined;b:\"q\"|undefined}>; type T=`${X[\"a\"]}`",
+  "json": "\"q\"",
+  "match": false,
+  "why": "TS2322: Type '\"q\"' is not assignable to type '\"p\"'."
+ },
+ {
+  "name": "template 79",
+  "types": "type X=Required<{a?:\"p\"|undefined;b:\"q\"|undefined}>; type T=`${X[\"b\"]}`",
+  "json": "\"undefined\"",
+  "match": true
+ },
+ {
+  "name": "template 80",
+  "types": "type X=Required<{a?:\"p\"|undefined;b:\"q\"|undefined}>; type T=`${X[\"b\"]}`",
+  "json": "\"p\"",
+  "match": false,
+  "why": "TS2322: Type '\"p\"' is not assignable to type '\"q\" | \"undefined\"'."
+ },
+ {
+  "name": "template 81",
+  "types": "type X=Required<{a?:\"p\"|undefined;b:\"q\"|undefined}>; type T=`${X[\"b\"]}`",
+  "json": "\"q\"",
+  "match": true
+ },
+ {
+  "name": "mapped 1",
+  "types": "type M<X>={[K in keyof X]-?:X[K]};type X=M<{a?:\"p\"|undefined;b:\"q\"|undefined}>; type T=`${X[\"a\"|\"b\"]}`",
+  "json": "\"undefined\"",
+  "match": true
+ },
+ {
+  "name": "mapped 2",
+  "types": "type M<X>={[K in keyof X]-?:X[K]};type X=M<{a?:\"p\"|undefined;b:\"q\"|undefined}>; type T=`${X[\"a\"|\"b\"]}`",
+  "json": "\"p\"",
+  "match": true
+ },
+ {
+  "name": "mapped 3",
+  "types": "type M<X>={[K in keyof X]-?:X[K]};type X=M<{a?:\"p\"|undefined}>; type T=`${X[\"a\"]}`",
+  "json": "\"undefined\"",
+  "match": false,
+  "why": "TS2322: Type '\"undefined\"' is not assignable to type '\"p\"'."
+ },
+ {
+  "name": "mapped 4",
+  "types": "type M<X>={[K in keyof X]-?:X[K]};type X=M<{a?:\"p\"|undefined}>; type T=`${X[\"a\"]}`",
+  "json": "\"p\"",
+  "match": true
+ },
+ {
+  "name": "template 82",
+  "types": "type X=Partial<{a:\"p\"}>; type T=`${X[\"a\"]}`",
+  "json": "\"undefined\"",
+  "match": true
+ },
+ {
+  "name": "template 83",
+  "types": "type X=Partial<{a:\"p\"}>; type T=`${X[\"a\"]}`",
+  "json": "\"p\"",
+  "match": true
+ },
+ {
+  "name": "mapped 5",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof X]:X[K]}",
+  "json": "{\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 6",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof X]:X[K]}",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 7",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof X]:X[K]}",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: { c: 1; }; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "mapped 8",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof X]:X[K]}",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: {}; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "mapped 9",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof X]:X[K]}",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2741: Property 'b' is missing in type '{ z: 1; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 10",
+  "types": "interface X{a?:string;b:string} type T={[K in (keyof X)]:X[K]}",
+  "json": "{\"b\":\"x\"}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: \"x\"; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 11",
+  "types": "interface X{a?:string;b:string} type T={[K in (keyof X)]:X[K]}",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 12",
+  "types": "interface X{a?:string;b:string} type T={[K in (keyof X)]:X[K]}",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: { c: 1; }; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 13",
+  "types": "interface X{a?:string;b:string} type T={[K in (keyof X)]:X[K]}",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: {}; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 14",
+  "types": "interface X{a?:string;b:string} type T={[K in (keyof X)]:X[K]}",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2739: Type '{ z: 1; }' is missing the following properties from type 'T': a, b"
+ },
+ {
+  "name": "mapped 15",
+  "types": "interface X{a?:string;b:string} type Q=keyof X;type T={[K in Q]:X[K]}",
+  "json": "{\"b\":\"x\"}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: \"x\"; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 16",
+  "types": "interface X{a?:string;b:string} type Q=keyof X;type T={[K in Q]:X[K]}",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 17",
+  "types": "interface X{a?:string;b:string} type Q=keyof X;type T={[K in Q]:X[K]}",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: { c: 1; }; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 18",
+  "types": "interface X{a?:string;b:string} type Q=keyof X;type T={[K in Q]:X[K]}",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: {}; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 19",
+  "types": "interface X{a?:string;b:string} type Q=keyof X;type T={[K in Q]:X[K]}",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2739: Type '{ z: 1; }' is missing the following properties from type 'T': a, b"
+ },
+ {
+  "name": "mapped 20",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in (keyof A)]:A[K]};type T=M<X>",
+  "json": "{\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 21",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in (keyof A)]:A[K]};type T=M<X>",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 22",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in (keyof A)]:A[K]};type T=M<X>",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: { c: 1; }; }' is not assignable to type 'M<X>'."
+ },
+ {
+  "name": "mapped 23",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in (keyof A)]:A[K]};type T=M<X>",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: {}; }' is not assignable to type 'M<X>'."
+ },
+ {
+  "name": "mapped 24",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in (keyof A)]:A[K]};type T=M<X>",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2741: Property 'b' is missing in type '{ z: 1; }' but required in type 'M<X>'."
+ },
+ {
+  "name": "mapped 25",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in keyof A&string]:A[K]};type T=M<X>",
+  "json": "{\"b\":\"x\"}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: \"x\"; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 26",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in keyof A&string]:A[K]};type T=M<X>",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 27",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in keyof A&string]:A[K]};type T=M<X>",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: { c: 1; }; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 28",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in keyof A&string]:A[K]};type T=M<X>",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: {}; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 29",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in keyof A&string]:A[K]};type T=M<X>",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2739: Type '{ z: 1; }' is missing the following properties from type 'T': a, b"
+ },
+ {
+  "name": "mapped 30",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof X&string]:X[K]}",
+  "json": "{\"b\":\"x\"}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: \"x\"; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 31",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof X&string]:X[K]}",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 32",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof X&string]:X[K]}",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: { c: 1; }; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 33",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof X&string]:X[K]}",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: {}; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 34",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof X&string]:X[K]}",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2739: Type '{ z: 1; }' is missing the following properties from type 'T': a, b"
+ },
+ {
+  "name": "mapped 35",
+  "types": "interface X{a?:string;b:string} type T={[K in string&keyof X]:X[K]}",
+  "json": "{\"b\":\"x\"}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: \"x\"; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 36",
+  "types": "interface X{a?:string;b:string} type T={[K in string&keyof X]:X[K]}",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 37",
+  "types": "interface X{a?:string;b:string} type T={[K in string&keyof X]:X[K]}",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: { c: 1; }; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 38",
+  "types": "interface X{a?:string;b:string} type T={[K in string&keyof X]:X[K]}",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: {}; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 39",
+  "types": "interface X{a?:string;b:string} type T={[K in string&keyof X]:X[K]}",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2739: Type '{ z: 1; }' is missing the following properties from type 'T': a, b"
+ },
+ {
+  "name": "filter 1",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in Extract<keyof A,string>]:A[K]};type T=M<X>",
+  "json": "{\"b\":\"x\"}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: \"x\"; }' but required in type 'T'."
+ },
+ {
+  "name": "filter 2",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in Extract<keyof A,string>]:A[K]};type T=M<X>",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "filter 3",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in Extract<keyof A,string>]:A[K]};type T=M<X>",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: { c: 1; }; }' but required in type 'T'."
+ },
+ {
+  "name": "filter 4",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in Extract<keyof A,string>]:A[K]};type T=M<X>",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: {}; }' but required in type 'T'."
+ },
+ {
+  "name": "filter 5",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in Extract<keyof A,string>]:A[K]};type T=M<X>",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2739: Type '{ z: 1; }' is missing the following properties from type 'T': a, b"
+ },
+ {
+  "name": "filter 6",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in Exclude<keyof A,\"z\">]:A[K]};type T=M<X>",
+  "json": "{\"b\":\"x\"}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: \"x\"; }' but required in type 'T'."
+ },
+ {
+  "name": "filter 7",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in Exclude<keyof A,\"z\">]:A[K]};type T=M<X>",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "filter 8",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in Exclude<keyof A,\"z\">]:A[K]};type T=M<X>",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: { c: 1; }; }' but required in type 'T'."
+ },
+ {
+  "name": "filter 9",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in Exclude<keyof A,\"z\">]:A[K]};type T=M<X>",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: {}; }' but required in type 'T'."
+ },
+ {
+  "name": "filter 10",
+  "types": "interface X{a?:string;b:string} type M<A>={[K in Exclude<keyof A,\"z\">]:A[K]};type T=M<X>",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2739: Type '{ z: 1; }' is missing the following properties from type 'T': a, b"
+ },
+ {
+  "name": "mapped 40",
+  "types": "interface X{a?:string;b:string} type M<A,P extends keyof A>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 41",
+  "types": "interface X{a?:string;b:string} type M<A,P extends keyof A>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 42",
+  "types": "interface X{a?:string;b:string} type M<A,P extends keyof A>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: { c: 1; }; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "mapped 43",
+  "types": "interface X{a?:string;b:string} type M<A,P extends keyof A>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: {}; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "mapped 44",
+  "types": "interface X{a?:string;b:string} type M<A,P extends keyof A>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2741: Property 'b' is missing in type '{ z: 1; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 45",
+  "types": "interface X{a?:string;b:string} type M<P extends keyof X>={[K in P]:X[K]};type T=M<\"a\"|\"b\">",
+  "json": "{\"b\":\"x\"}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: \"x\"; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 46",
+  "types": "interface X{a?:string;b:string} type M<P extends keyof X>={[K in P]:X[K]};type T=M<\"a\"|\"b\">",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 47",
+  "types": "interface X{a?:string;b:string} type M<P extends keyof X>={[K in P]:X[K]};type T=M<\"a\"|\"b\">",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: { c: 1; }; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 48",
+  "types": "interface X{a?:string;b:string} type M<P extends keyof X>={[K in P]:X[K]};type T=M<\"a\"|\"b\">",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: {}; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 49",
+  "types": "interface X{a?:string;b:string} type M<P extends keyof X>={[K in P]:X[K]};type T=M<\"a\"|\"b\">",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2739: Type '{ z: 1; }' is missing the following properties from type 'T': a, b"
+ },
+ {
+  "name": "mapped 50",
+  "types": "interface X{a?:string;b:string} type M<A,P extends string&keyof A>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"b\":\"x\"}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: \"x\"; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 51",
+  "types": "interface X{a?:string;b:string} type M<A,P extends string&keyof A>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 52",
+  "types": "interface X{a?:string;b:string} type M<A,P extends string&keyof A>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: { c: 1; }; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 53",
+  "types": "interface X{a?:string;b:string} type M<A,P extends string&keyof A>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: {}; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 54",
+  "types": "interface X{a?:string;b:string} type M<A,P extends string&keyof A>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2739: Type '{ z: 1; }' is missing the following properties from type 'T': a, b"
+ },
+ {
+  "name": "mapped 55",
+  "types": "interface X{a?:string;b:string} type M<A,P extends (keyof A)>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 56",
+  "types": "interface X{a?:string;b:string} type M<A,P extends (keyof A)>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 57",
+  "types": "interface X{a?:string;b:string} type M<A,P extends (keyof A)>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: { c: 1; }; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "mapped 58",
+  "types": "interface X{a?:string;b:string} type M<A,P extends (keyof A)>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: {}; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "mapped 59",
+  "types": "interface X{a?:string;b:string} type M<A,P extends (keyof A)>={[K in P]:A[K]};type T=M<X,\"a\"|\"b\">",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2741: Property 'b' is missing in type '{ z: 1; }' but required in type 'T'."
+ },
+ {
+  "name": "keyof 1",
+  "types": "interface X{a?:string;b:string} type T=Record<keyof X,string>",
+  "json": "{\"b\":\"x\"}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: \"x\"; }' but required in type 'T'."
+ },
+ {
+  "name": "keyof 2",
+  "types": "interface X{a?:string;b:string} type T=Record<keyof X,string>",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "keyof 3",
+  "types": "interface X{a?:string;b:string} type T=Record<keyof X,string>",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: { c: 1; }; }' but required in type 'T'."
+ },
+ {
+  "name": "keyof 4",
+  "types": "interface X{a?:string;b:string} type T=Record<keyof X,string>",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: {}; }' but required in type 'T'."
+ },
+ {
+  "name": "keyof 5",
+  "types": "interface X{a?:string;b:string} type T=Record<keyof X,string>",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2739: Type '{ z: 1; }' is missing the following properties from type 'T': a, b"
+ },
+ {
+  "name": "mapped 60",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof Pick<X,\"a\"|\"b\">]:X[K]}",
+  "json": "{\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 61",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof Pick<X,\"a\"|\"b\">]:X[K]}",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 62",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof Pick<X,\"a\"|\"b\">]:X[K]}",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: { c: 1; }; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "mapped 63",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof Pick<X,\"a\"|\"b\">]:X[K]}",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: {}; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "mapped 64",
+  "types": "interface X{a?:string;b:string} type T={[K in keyof Pick<X,\"a\"|\"b\">]:X[K]}",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2741: Property 'b' is missing in type '{ z: 1; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 65",
+  "types": "interface X{a?:string;b:string} type M<P extends string>={[K in P]:K|\"x\"};type T=M<\"b\">",
+  "json": "{\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 66",
+  "types": "interface X{a?:string;b:string} type M<P extends string>={[K in P]:K|\"x\"};type T=M<\"b\">",
+  "json": "{\"a\":\"x\",\"b\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 67",
+  "types": "interface X{a?:string;b:string} type M<P extends string>={[K in P]:K|\"x\"};type T=M<\"b\">",
+  "json": "{\"b\":{\"c\":1}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: { c: 1; }; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "mapped 68",
+  "types": "interface X{a?:string;b:string} type M<P extends string>={[K in P]:K|\"x\"};type T=M<\"b\">",
+  "json": "{\"b\":{}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: {}; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "mapped 69",
+  "types": "interface X{a?:string;b:string} type M<P extends string>={[K in P]:K|\"x\"};type T=M<\"b\">",
+  "json": "{\"z\":1}",
+  "match": false,
+  "why": "TS2741: Property 'b' is missing in type '{ z: 1; }' but required in type 'T'."
+ },
+ {
+  "name": "mapped 70",
+  "types": "type T={[K in never]:1}",
+  "json": "5",
+  "match": true
+ },
+ {
+  "name": "mapped 71",
+  "types": "type T={[K in never]:1}",
+  "json": "{}",
+  "match": true
+ },
+ {
+  "name": "mapped 72",
+  "types": "type T={[K in never]:1}",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'T'."
+ },
+ {
+  "name": "indexed 1",
+  "types": "type T=[][number]",
+  "json": "1",
+  "match": false,
+  "why": "TS2322: Type '1' is not assignable to type 'never'."
+ },
+ {
+  "name": "mapped 73",
+  "types": "type T={[K in string]?:number}",
+  "json": "{\"a\":1}",
+  "match": true
+ },
+ {
+  "name": "mapped 74",
+  "types": "type T={[K in string]?:number}",
+  "json": "{\"a\":\"x\"}",
+  "match": false,
+  "why": "TS2322: Type '{ a: \"x\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "indexed 2",
+  "types": "interface R{a:1;[k:string]:number} type T=R[\"zz\"]",
+  "json": "5",
+  "match": true
+ },
+ {
+  "name": "indexed 3",
+  "types": "interface R{a:1;[k:string]:number} type T=R[\"a\"]",
+  "json": "5",
+  "match": false,
+  "why": "TS2322: Type '5' is not assignable to type '1'."
+ },
+ {
+  "name": "indexed 4",
+  "types": "interface R{a:1;[k:string]:number} type T=R[\"a\"]",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "indexed 5",
+  "types": "interface R{a:1;[k:string]:number} type T=R[string]",
+  "json": "5",
+  "match": true
+ },
+ {
+  "name": "indexed 6",
+  "types": "interface R{a:1;[k:string]:number} type T=R[string]",
+  "json": "\"a\"",
+  "match": false,
+  "why": "TS2322: Type 'string' is not assignable to type 'number'."
+ },
+ {
+  "name": "filter 11",
+  "types": "type T=Extract<string|\"a\",\"a\">",
+  "json": "\"a\"",
+  "match": false,
+  "why": "TS2322: Type '\"a\"' is not assignable to type 'never'."
+ },
+ {
+  "name": "filter 12",
+  "types": "type T=Extract<`x${string}`|\"xa\",\"xa\">",
+  "json": "\"xa\"",
+  "match": false,
+  "why": "TS2322: Type '\"xa\"' is not assignable to type 'never'."
+ },
+ {
+  "name": "filter 13",
+  "types": "type T=Extract<number|1,1>",
+  "json": "1",
+  "match": false,
+  "why": "TS2322: Type '1' is not assignable to type 'never'."
+ },
+ {
+  "name": "template 84",
+  "types": "enum E{A=\"a\",B=\"b\"} type T=`${E}`",
+  "json": "\"a\"",
+  "match": true
+ },
+ {
+  "name": "template 85",
+  "types": "enum E{A=\"a\",B=\"b\"} type T=`${E}`",
+  "json": "\"c\"",
+  "match": false,
+  "why": "TS2322: Type '\"c\"' is not assignable to type '\"a\" | \"b\"'."
+ },
+ {
+  "name": "template 86",
+  "types": "enum E{A,B} type T=`${E}`",
+  "json": "\"0\"",
+  "match": true
+ },
+ {
+  "name": "template 87",
+  "types": "enum E{A,B} type T=`${E}`",
+  "json": "\"A\"",
+  "match": false,
+  "why": "TS2322: Type '\"A\"' is not assignable to type '\"0\" | \"1\"'."
+ },
+ {
+  "name": "template 88",
+  "types": "enum E{A,B} type T=`${E}`",
+  "json": "\"5\"",
+  "match": false,
+  "why": "TS2322: Type '\"5\"' is not assignable to type '\"0\" | \"1\"'."
+ },
+ {
+  "name": "filter 14",
+  "types": "enum E{A,B} type T=Exclude<E,E.A>",
+  "json": "0",
+  "match": false,
+  "why": "TS2322: Type '0' is not assignable to type 'E.B'."
+ },
+ {
+  "name": "filter 15",
+  "types": "enum E{A,B} type T=Exclude<E,E.A>",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "filter 16",
+  "types": "enum E{A=\"a\",B=\"b\"} type T=`${Exclude<E,E.A>}`",
+  "json": "\"a\"",
+  "match": false,
+  "why": "TS2322: Type '\"a\"' is not assignable to type '\"b\"'."
+ },
+ {
+  "name": "filter 17",
+  "types": "enum E{A=\"a\",B=\"b\"} type T=`${Exclude<E,E.A>}`",
+  "json": "\"b\"",
+  "match": true
+ },
+ {
+  "name": "indexed 7",
+  "types": "enum E{A=\"a\",B=\"b\"} type T=Record<E,1>[\"a\"]",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "indexed 8",
+  "types": "enum E{A=\"a\",B=\"b\"} type T=Record<E,1>[\"a\"]",
+  "json": "2",
+  "match": false,
+  "why": "TS2322: Type '2' is not assignable to type '1'."
+ },
+ {
+  "name": "mapped 75",
+  "types": "enum E{A=\"a\",B=\"b\"} type T={[K in E]:`${K}!`}",
+  "json": "{\"a\":\"a!\",\"b\":\"b!\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 76",
+  "types": "enum E{A=\"a\",B=\"b\"} type T={[K in E]:`${K}!`}",
+  "json": "{\"a\":\"b!\",\"b\":\"b!\"}",
+  "match": false,
+  "why": "TS2322: Type '{ a: \"b!\"; b: \"b!\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "filter 18",
+  "types": "enum E{A=\"a\"} type T=Exclude<E|\"c\",string>|1",
+  "json": "\"c\"",
+  "match": false,
+  "why": "TS2322: Type '\"c\"' is not assignable to type '1'."
+ },
+ {
+  "name": "filter 19",
+  "types": "type T=Extract<{k:\"a\";v:1}|{k:\"b\";v:2},{k:\"a\"}>",
+  "json": "{\"k\":\"a\",\"v\":1}",
+  "match": true
+ },
+ {
+  "name": "filter 20",
+  "types": "type T=Extract<{k:\"a\";v:1}|{k:\"b\";v:2},{k:\"a\"}>",
+  "json": "{\"k\":\"b\",\"v\":2}",
+  "match": false,
+  "why": "TS2322: Type '{ k: \"b\"; v: 2; }' is not assignable to type '{ k: \"a\"; v: 1; }'."
+ },
+ {
+  "name": "filter 21",
+  "types": "type T=Exclude<{k:\"a\";v:1}|{k:\"b\";v:2},{k:\"a\"}>",
+  "json": "{\"k\":\"a\",\"v\":1}",
+  "match": false,
+  "why": "TS2322: Type '{ k: \"a\"; v: 1; }' is not assignable to type '{ k: \"b\"; v: 2; }'."
+ },
+ {
+  "name": "filter 22",
+  "types": "type T=Exclude<{k:\"a\";v:1}|{k:\"b\";v:2},{k:\"a\"}>",
+  "json": "{\"k\":\"b\",\"v\":2}",
+  "match": true
+ },
+ {
+  "name": "filter 23",
+  "types": "type T=Exclude<boolean|1,boolean>",
+  "json": "true",
+  "match": false,
+  "why": "TS2322: Type 'true' is not assignable to type '1'."
+ },
+ {
+  "name": "filter 24",
+  "types": "type T=Exclude<boolean|1,boolean>",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "filter 25",
+  "types": "type T=Exclude<boolean|1,true|false>",
+  "json": "true",
+  "match": false,
+  "why": "TS2322: Type 'true' is not assignable to type '1'."
+ },
+ {
+  "name": "filter 26",
+  "types": "type T=Exclude<boolean|1,true|false>",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "filter 27",
+  "types": "type T=Exclude<string|null|1[],{}>|\"z\"",
+  "json": "\"a\"",
+  "match": false,
+  "why": "TS2322: Type '\"a\"' is not assignable to type 'T'."
+ },
+ {
+  "name": "filter 28",
+  "types": "type T=Exclude<string|null|1[],{}>|\"z\"",
+  "json": "null",
+  "match": true
+ },
+ {
+  "name": "filter 29",
+  "types": "type T=Exclude<string|null|1[],{}>|\"z\"",
+  "json": "[1]",
+  "match": false,
+  "why": "TS2322: Type '[1]' is not assignable to type 'T'."
+ },
+ {
+  "name": "non nullable 1",
+  "types": "type T=NonNullable<any>",
+  "json": "null",
+  "match": true
+ },
+ {
+  "name": "non nullable 2",
+  "types": "type T=NonNullable<unknown>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type '{}'."
+ },
+ {
+  "name": "non nullable 3",
+  "types": "type T=NonNullable<unknown>",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "non nullable 4",
+  "types": "type T=NonNullable<string|null>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'string'."
+ },
+ {
+  "name": "non nullable 5",
+  "types": "type T=NonNullable<string|null>",
+  "json": "\"a\"",
+  "match": true
+ },
+ {
+  "name": "non nullable 6",
+  "types": "type T=NonNullable<any|null>",
+  "json": "null",
+  "match": true
+ },
+ {
+  "name": "non nullable 7",
+  "types": "type T=NonNullable<{a?:1|null}[\"a\"]>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type '1'."
+ },
+ {
+  "name": "non nullable 8",
+  "types": "type T=NonNullable<{a?:1|null}[\"a\"]>",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "non nullable 9",
+  "types": "type T=NonNullable<unknown|null>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type '{}'."
+ },
+ {
+  "name": "non nullable 10",
+  "types": "type T=NonNullable<unknown|null>",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "indexed 9",
+  "types": "type T=(string[]|[number])[number]",
+  "json": "\"a\"",
+  "match": true
+ },
+ {
+  "name": "indexed 10",
+  "types": "type T=(string[]|[number])[number]",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "indexed 11",
+  "types": "type T=(string[]|[number])[number]",
+  "json": "true",
+  "match": false,
+  "why": "TS2322: Type 'boolean' is not assignable to type 'string | number'."
+ },
+ {
+  "name": "indexed 12",
+  "types": "type T=[string,number?][1]",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "indexed 13",
+  "types": "type T=[string,...number[]][5]",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "indexed 14",
+  "types": "type T=[string,...number[]][5]",
+  "json": "\"a\"",
+  "match": false,
+  "why": "TS2322: Type 'string' is not assignable to type 'number'."
+ },
+ {
+  "name": "indexed 15",
+  "types": "type T=[string,number?][number]",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "indexed 16",
+  "types": "type T=[string,number?][number]",
+  "json": "\"a\"",
+  "match": true
+ },
+ {
+  "name": "indexed 17",
+  "types": "type T=[string,number?][number]",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'string | number | undefined'."
+ },
+ {
+  "name": "template 89",
+  "types": "type T=`${[string,\"b\"?][1]}`",
+  "json": "\"b\"",
+  "match": true
+ },
+ {
+  "name": "template 90",
+  "types": "type T=`${[string,\"b\"?][1]}`",
+  "json": "\"undefined\"",
+  "match": true
+ },
+ {
+  "name": "template 91",
+  "types": "type T=`${[string,\"b\"?][1]}`",
+  "json": "\"c\"",
+  "match": false,
+  "why": "TS2322: Type '\"c\"' is not assignable to type '\"b\" | \"undefined\"'."
+ },
+ {
+  "name": "merged generic 1",
+  "types": "interface G<X>{a:X} interface G<X>{b:X[]} type T=G<string>",
+  "json": "{\"a\":\"x\",\"b\":[\"y\"]}",
+  "match": true
+ },
+ {
+  "name": "merged generic 2",
+  "types": "interface G<X>{a:X} interface G<X>{b:X[]} type T=G<string>",
+  "json": "{\"a\":\"x\",\"b\":[1]}",
+  "match": false,
+  "why": "TS2322: Type '{ a: \"x\"; b: [1]; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "merged generic 3",
+  "types": "interface G<X=string>{a:X} interface G<X>{b:X} type T=G",
+  "json": "{\"a\":\"x\",\"b\":\"y\"}",
+  "match": true
+ },
+ {
+  "name": "indexed 18",
+  "types": "type A={v:1;w:A[\"v\"]|A[\"x\"];x:\"q\"};type T=A",
+  "json": "{\"v\":1,\"w\":\"q\",\"x\":\"q\"}",
+  "match": true
+ },
+ {
+  "name": "indexed 19",
+  "types": "type A={v:1;w:A[\"v\"]|A[\"x\"];x:\"q\"};type T=A",
+  "json": "{\"v\":1,\"w\":2,\"x\":\"q\"}",
+  "match": false,
+  "why": "TS2322: Type '{ v: 1; w: 2; x: \"q\"; }' is not assignable to type 'A'."
+ },
+ {
+  "name": "keyof 6",
+  "types": "interface B{z?:1} interface A extends B{v:A[\"z\"]|2;k:keyof A} type T=A",
+  "json": "{\"v\":1,\"k\":\"z\"}",
+  "match": true
+ },
+ {
+  "name": "keyof 7",
+  "types": "interface B{z?:1} interface A extends B{v:A[\"z\"]|2;k:keyof A} type T=A",
+  "json": "{\"v\":3,\"k\":\"z\"}",
+  "match": false,
+  "why": "TS2322: Type '{ v: 3; k: \"z\"; }' is not assignable to type 'A'."
+ },
+ {
+  "name": "keyof 8",
+  "types": "interface B{z?:1} interface A extends B{v:A[\"z\"]|2;k:keyof A} type T=A",
+  "json": "{\"v\":2,\"k\":\"y\"}",
+  "match": false,
+  "why": "TS2322: Type '{ v: 2; k: \"y\"; }' is not assignable to type 'A'."
+ },
+ {
+  "name": "indexed 20",
+  "types": "interface A{v?:\"p\";w:`${A[\"v\"]}`} type T=A",
+  "json": "{\"w\":\"undefined\"}",
+  "match": true
+ },
+ {
+  "name": "indexed 21",
+  "types": "interface A{v?:\"p\";w:`${A[\"v\"]}`} type T=A",
+  "json": "{\"w\":\"p\"}",
+  "match": true
+ },
+ {
+  "name": "indexed 22",
+  "types": "interface A{v?:\"p\";w:`${A[\"v\"]}`} type T=A",
+  "json": "{\"w\":\"r\"}",
+  "match": false,
+  "why": "TS2322: Type '{ w: \"r\"; }' is not assignable to type 'A'."
+ },
+ {
+  "name": "intersection 1",
+  "types": "type T=(\"a\"|\"b\"|1)&(string|2)",
+  "json": "\"a\"",
+  "match": true
+ },
+ {
+  "name": "intersection 2",
+  "types": "type T=(\"a\"|\"b\"|1)&(string|2)",
+  "json": "1",
+  "match": false,
+  "why": "TS2322: Type '1' is not assignable to type '\"a\" | \"b\"'."
+ },
+ {
+  "name": "mapped 77",
+  "types": "type T={[K in (\"a\"|\"b\")&\"a\"]:1}",
+  "json": "{\"a\":1}",
+  "match": true
+ },
+ {
+  "name": "mapped 78",
+  "types": "type T={[K in (\"a\"|\"b\")&\"a\"]:1}",
+  "json": "{\"b\":1}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: 1; }' but required in type 'T'."
+ },
+ {
+  "name": "keyof 9",
+  "types": "type T=keyof {a:1}|1",
+  "json": "\"a\"",
+  "match": true
+ },
+ {
+  "name": "keyof 10",
+  "types": "type T=keyof {a:1}|1",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "template 92",
+  "types": "type T=`${\"a\"|\"b\"}${\"c\"|\"d\"}`",
+  "json": "\"ad\"",
+  "match": true
+ },
+ {
+  "name": "template 93",
+  "types": "type T=`${\"a\"|\"b\"}${\"c\"|\"d\"}`",
+  "json": "\"da\"",
+  "match": false,
+  "why": "TS2322: Type '\"da\"' is not assignable to type '\"ac\" | \"ad\" | \"bc\" | \"bd\"'."
+ },
+ {
+  "name": "mapped 79",
+  "types": "type T={[K in `on${\"A\"|\"B\"}`]:1}",
+  "json": "{\"onA\":1,\"onB\":1}",
+  "match": true
+ },
+ {
+  "name": "mapped 80",
+  "types": "type T={[K in `on${\"A\"|\"B\"}`]:1}",
+  "json": "{\"onA\":1}",
+  "match": false,
+  "why": "TS2741: Property 'onB' is missing in type '{ onA: 1; }' but required in type 'T'."
+ },
+ {
+  "name": "template 94",
+  "types": "type T=Record<`x${\"1\"|\"2\"}`,1>",
+  "json": "{\"x1\":1,\"x2\":1}",
+  "match": true
+ },
+ {
+  "name": "template 95",
+  "types": "type T=Record<`x${\"1\"|\"2\"}`,1>",
+  "json": "{\"x1\":1}",
+  "match": false,
+  "why": "TS2741: Property 'x2' is missing in type '{ x1: 1; }' but required in type 'T'."
+ },
+ {
+  "name": "filter 30",
+  "types": "type T=Omit<{a:1;b:2},Exclude<\"a\"|\"b\",\"b\">>",
+  "json": "{\"b\":2}",
+  "match": true
+ },
+ {
+  "name": "filter 31",
+  "types": "type T=Omit<{a:1;b:2},Exclude<\"a\"|\"b\",\"b\">>",
+  "json": "{\"a\":1}",
+  "match": false,
+  "why": "TS2741: Property 'b' is missing in type '{ a: 1; }' but required in type 'T'."
+ },
+ {
+  "name": "keyof 11",
+  "types": "type T={a:1}[keyof {a:1}]",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "indexed 23",
+  "types": "interface P{a:{b:{c?:1}}} type T=P[\"a\"][\"b\"][\"c\"]",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "indexed 24",
+  "types": "interface P{a:{b:{c?:1}}} type T=P[\"a\"][\"b\"][\"c\"]",
+  "json": "2",
+  "match": false,
+  "why": "TS2322: Type '2' is not assignable to type '1'."
+ },
+ {
+  "name": "indexed 25",
+  "types": "type T={\"1\":\"x\"}[1]",
+  "json": "\"x\"",
+  "match": true
+ },
+ {
+  "name": "template 96",
+  "types": "type T=`${-1.5}`",
+  "json": "\"-1.5\"",
+  "match": true
+ },
+ {
+  "name": "template 97",
+  "types": "type T=`${1.25e2}|${9007199254740991}`",
+  "json": "\"125|9007199254740991\"",
+  "match": true
+ },
+ {
+  "name": "template 98",
+  "types": "type T=`${{a:1}[\"a\"]}`",
+  "json": "\"1\"",
+  "match": true
+ },
+ {
+  "name": "template 99",
+  "types": "type T=`a.b*${string}`",
+  "json": "\"a.b*c\"",
+  "match": true
+ },
+ {
+  "name": "template 100",
+  "types": "type T=`a.b*${string}`",
+  "json": "\"axb*c\"",
+  "match": false,
+  "why": "TS2322: Type '\"axb*c\"' is not assignable to type '`a.b*${string}`'."
+ },
+ {
+  "name": "template 101",
+  "types": "type T=`ab${string}ab${string}`",
+  "json": "\"abab\"",
+  "match": true
+ },
+ {
+  "name": "template 102",
+  "types": "type T=`ab${string}ab${string}`",
+  "json": "\"aab\"",
+  "match": false,
+  "why": "TS2322: Type '\"aab\"' is not assignable to type '`ab${string}ab${string}`'."
+ },
+ {
+  "name": "template 103",
+  "types": "type T=`${string}aab`",
+  "json": "\"aaab\"",
+  "match": true
+ },
+ {
+  "name": "template 104",
+  "types": "type T=`${string}aab${string}`",
+  "json": "\"aaab\"",
+  "match": true
+ },
+ {
+  "name": "template 105",
+  "types": "type T=`a${string}${string}b`",
+  "json": "\"ab\"",
+  "match": false,
+  "why": "TS2322: Type '\"ab\"' is not assignable to type '`a${string}${string}b`'."
+ },
+ {
+  "name": "template 106",
+  "types": "type T=`a${string}${string}b`",
+  "json": "\"axb\"",
+  "match": true
+ },
+ {
+  "name": "template 107",
+  "types": "type T=`a${string}${string}b`",
+  "json": "\"axyb\"",
+  "match": true
+ },
+ {
+  "name": "template 108",
+  "types": "type T=`a${string}${string}`",
+  "json": "\"a\"",
+  "match": false,
+  "why": "TS2322: Type '\"a\"' is not assignable to type '`a${string}${string}`'."
+ },
+ {
+  "name": "template 109",
+  "types": "type T=`a${string}${string}`",
+  "json": "\"ax\"",
+  "match": true
+ },
+ {
+  "name": "template 110",
+  "types": "type T=`a${string}${string}`",
+  "json": "\"axy\"",
+  "match": true
+ },
+ {
+  "name": "template 111",
+  "types": "type T=`${string}${string}b`",
+  "json": "\"b\"",
+  "match": false,
+  "why": "TS2322: Type '\"b\"' is not assignable to type '`${string}${string}b`'."
+ },
+ {
+  "name": "template 112",
+  "types": "type T=`${string}${string}b`",
+  "json": "\"xb\"",
+  "match": true
+ },
+ {
+  "name": "template 113",
+  "types": "type T=`${string}${string}b`",
+  "json": "\"xyb\"",
+  "match": true
+ },
+ {
+  "name": "template 114",
+  "types": "type T=`${string}${string}${number}`",
+  "json": "\"1\"",
+  "match": false,
+  "why": "TS2322: Type '\"1\"' is not assignable to type '`${string}${string}${number}`'."
+ },
+ {
+  "name": "template 115",
+  "types": "type T=`${string}${string}${number}`",
+  "json": "\"12\"",
+  "match": false,
+  "why": "TS2322: Type '\"12\"' is not assignable to type '`${string}${string}${number}`'."
+ },
+ {
+  "name": "template 116",
+  "types": "type T=`${string}${string}${number}`",
+  "json": "\"a1\"",
+  "match": false,
+  "why": "TS2322: Type '\"a1\"' is not assignable to type '`${string}${string}${number}`'."
+ },
+ {
+  "name": "template 117",
+  "types": "type T=`${string}${string}${number}`",
+  "json": "\"ab1\"",
+  "match": true
+ },
+ {
+  "name": "template 118",
+  "types": "type T=`${string}${string}${number}`",
+  "json": "\"abc1\"",
+  "match": false,
+  "why": "TS2322: Type '\"abc1\"' is not assignable to type '`${string}${string}${number}`'."
+ },
+ {
+  "name": "template 119",
+  "types": "type T=`${string}${string}${string}${number}`",
+  "json": "\"ab1\"",
+  "match": false,
+  "why": "TS2322: Type '\"ab1\"' is not assignable to type '`${string}${string}${string}${number}`'."
+ },
+ {
+  "name": "template 120",
+  "types": "type T=`${string}${string}${string}${number}`",
+  "json": "\"abc1\"",
+  "match": true
+ },
+ {
+  "name": "template 121",
+  "types": "type T=`${string}${string}${string}${number}`",
+  "json": "\"a1\"",
+  "match": false,
+  "why": "TS2322: Type '\"a1\"' is not assignable to type '`${string}${string}${string}${number}`'."
+ },
+ {
+  "name": "template 122",
+  "types": "type T=`${string}${string}${string}${number}`",
+  "json": "\"1\"",
+  "match": false,
+  "why": "TS2322: Type '\"1\"' is not assignable to type '`${string}${string}${string}${number}`'."
+ },
+ {
+  "name": "template 123",
+  "types": "type T=`${number}${string}${string}`",
+  "json": "\"1\"",
+  "match": false,
+  "why": "TS2322: Type '\"1\"' is not assignable to type '`${number}${string}${string}`'."
+ },
+ {
+  "name": "template 124",
+  "types": "type T=`${number}${string}${string}`",
+  "json": "\"12\"",
+  "match": true
+ },
+ {
+  "name": "template 125",
+  "types": "type T=`${number}${string}${string}`",
+  "json": "\"1a\"",
+  "match": true
+ },
+ {
+  "name": "template 126",
+  "types": "type T=`${number}${string}${string}`",
+  "json": "\"1ab\"",
+  "match": true
+ },
+ {
+  "name": "template 127",
+  "types": "type T=`${number}${string}`",
+  "json": "\"1\"",
+  "match": true
+ },
+ {
+  "name": "template 128",
+  "types": "type T=`${number}${string}`",
+  "json": "\"12\"",
+  "match": true
+ },
+ {
+  "name": "template 129",
+  "types": "type T=`${number}${string}`",
+  "json": "\"1a\"",
+  "match": true
+ },
+ {
+  "name": "template 130",
+  "types": "type T=`${number}${string}`",
+  "json": "\"a\"",
+  "match": false,
+  "why": "TS2322: Type '\"a\"' is not assignable to type '`${number}${string}`'."
+ },
+ {
+  "name": "template 131",
+  "types": "type T=`${number}${string}`",
+  "json": "\"-1\"",
+  "match": false,
+  "why": "TS2322: Type '\"-1\"' is not assignable to type '`${number}${string}`'."
+ },
+ {
+  "name": "template 132",
+  "types": "type T=`${number}${string}`",
+  "json": "\"\"",
+  "match": false,
+  "why": "TS2322: Type '\"\"' is not assignable to type '`${number}${string}`'."
+ },
+ {
+  "name": "template 133",
+  "types": "type T=`${number}${number}`",
+  "json": "\"1\"",
+  "match": false,
+  "why": "TS2322: Type '\"1\"' is not assignable to type '`${number}${number}`'."
+ },
+ {
+  "name": "template 134",
+  "types": "type T=`${number}${number}`",
+  "json": "\"12\"",
+  "match": true
+ },
+ {
+  "name": "template 135",
+  "types": "type T=`${number}${number}`",
+  "json": "\"1a\"",
+  "match": false,
+  "why": "TS2322: Type '\"1a\"' is not assignable to type '`${number}${number}`'."
+ },
+ {
+  "name": "template 136",
+  "types": "type T=`${number}${number}`",
+  "json": "\"-1\"",
+  "match": false,
+  "why": "TS2322: Type '\"-1\"' is not assignable to type '`${number}${number}`'."
+ },
+ {
+  "name": "template 137",
+  "types": "type T=`${number}${number}`",
+  "json": "\"123\"",
+  "match": true
+ },
+ {
+  "name": "template 138",
+  "types": "type T=`${string}-${string}${string}`",
+  "json": "\"a-\"",
+  "match": false,
+  "why": "TS2322: Type '\"a-\"' is not assignable to type '`${string}-${string}${string}`'."
+ },
+ {
+  "name": "template 139",
+  "types": "type T=`${string}-${string}${string}`",
+  "json": "\"a-b\"",
+  "match": true
+ },
+ {
+  "name": "template 140",
+  "types": "type T=`${string}-${string}${string}`",
+  "json": "\"a-bc\"",
+  "match": true
+ },
+ {
+  "name": "template 141",
+  "types": "type T=`${string}${string}-${string}`",
+  "json": "\"-\"",
+  "match": false,
+  "why": "TS2322: Type '\"-\"' is not assignable to type '`${string}${string}-${string}`'."
+ },
+ {
+  "name": "template 142",
+  "types": "type T=`${string}${string}-${string}`",
+  "json": "\"a-\"",
+  "match": true
+ },
+ {
+  "name": "template 143",
+  "types": "type T=`${string}${string}-${string}`",
+  "json": "\"-a\"",
+  "match": false,
+  "why": "TS2322: Type '\"-a\"' is not assignable to type '`${string}${string}-${string}`'."
+ },
+ {
+  "name": "template 144",
+  "types": "type T=`${string}${string}-${string}`",
+  "json": "\"aa-\"",
+  "match": true
+ },
+ {
+  "name": "template 145",
+  "types": "type T=`${string}${string}-${string}`",
+  "json": "\"abc-\"",
+  "match": true
+ },
+ {
+  "name": "template 146",
+  "types": "type T=`${string}${string}-${number}`",
+  "json": "\"-1\"",
+  "match": false,
+  "why": "TS2322: Type '\"-1\"' is not assignable to type '`${string}${string}-${number}`'."
+ },
+ {
+  "name": "template 147",
+  "types": "type T=`${string}${string}-${number}`",
+  "json": "\"a-1\"",
+  "match": true
+ },
+ {
+  "name": "template 148",
+  "types": "type T=`${string}${string}-${number}`",
+  "json": "\"abc-1\"",
+  "match": true
+ },
+ {
+  "name": "template 149",
+  "types": "type T=`${string}${number}`",
+  "json": "\"\\ud8001\"",
+  "match": true
+ },
+ {
+  "name": "template 150",
+  "types": "type T=`${string}${number}`",
+  "json": "\"\\ud800\\ud8001\"",
+  "match": false,
+  "why": "TS2322: Type '\"\\uD800\\uD8001\"' is not assignable to type '`${string}${number}`'."
+ },
+ {
+  "name": "template 151",
+  "types": "type T=`${string}${number}`",
+  "json": "\"\\ude00\\ud8001\"",
+  "match": false,
+  "why": "TS2322: Type '\"\\uDE00\\uD8001\"' is not assignable to type '`${string}${number}`'."
+ },
+ {
+  "name": "template 152",
+  "types": "type T=`${string}${number}`",
+  "json": "\"\\ud83d\\ude001\"",
+  "match": true
+ },
+ {
+  "name": "template 153",
+  "types": "type T=`${string}${number}`",
+  "json": "\"e\\u03011\"",
+  "match": false,
+  "why": "TS2322: Type '\"é1\"' is not assignable to type '`${string}${number}`'."
+ },
+ {
+  "name": "template 154",
+  "types": "type T=`${string}${number}`",
+  "json": "\"\\r\\n1\"",
+  "match": true
+ },
+ {
+  "name": "template 155",
+  "types": "type T=`a${string}` & `${string}b`",
+  "json": "\"ab\"",
+  "match": true
+ },
+ {
+  "name": "template 156",
+  "types": "type T=`a${string}` & `${string}b`",
+  "json": "\"a\"",
+  "match": false,
+  "why": "TS2322: Type '\"a\"' is not assignable to type 'T'."
+ },
+ {
+  "name": "filter 32",
+  "types": "type T=Extract<\"ax\"|\"bx\",`a${string}`>",
+  "json": "\"ax\"",
+  "match": true
+ },
+ {
+  "name": "filter 33",
+  "types": "type T=Extract<\"ax\"|\"bx\",`a${string}`>",
+  "json": "\"bx\"",
+  "match": false,
+  "why": "TS2322: Type '\"bx\"' is not assignable to type '\"ax\"'."
+ },
+ {
+  "name": "filter 34",
+  "types": "type T=Extract<string,`${string}`>",
+  "json": "\"ax\"",
+  "match": true
+ },
+ {
+  "name": "template 157",
+  "types": "type T=`${string|number}`",
+  "json": "\"x\"",
+  "match": true
+ },
+ {
+  "name": "template 158",
+  "types": "type T=`a${string|\"b\"}`",
+  "json": "\"ab\"",
+  "match": true
+ },
+ {
+  "name": "template 159",
+  "types": "type T=`a${string|\"b\"}`",
+  "json": "\"ac\"",
+  "match": true
+ },
+ {
+  "name": "template 160",
+  "types": "type T=`a${\"b\"|\"c\"}-${1|2}`",
+  "json": "\"ab-2\"",
+  "match": true
+ },
+ {
+  "name": "template 161",
+  "types": "type T=`a${\"b\"|\"c\"}-${1|2}`",
+  "json": "\"ad-2\"",
+  "match": false,
+  "why": "TS2322: Type '\"ad-2\"' is not assignable to type '\"ab-1\" | \"ab-2\" | \"ac-1\" | \"ac-2\"'."
+ },
+ {
+  "name": "template 162",
+  "types": "type P=`a${number}`;type T=`${P}-${P}`",
+  "json": "\"a1-a2\"",
+  "match": true
+ },
+ {
+  "name": "template 163",
+  "types": "type P=`a${number}`;type T=`${P}-${P}`",
+  "json": "\"a1-b2\"",
+  "match": false,
+  "why": "TS2322: Type '\"a1-b2\"' is not assignable to type '`a${number}-a${number}`'."
+ },
+ {
+  "name": "template 164",
+  "types": "type T=`\\u{61}\\n${number}`",
+  "json": "\"a\\n1\"",
+  "match": true
+ },
+ {
+  "name": "template 165",
+  "types": "type T=`a\\`${number}`",
+  "json": "\"a`1\"",
+  "match": true
+ },
+ {
+  "name": "template 166",
+  "types": "type T=`a\r\nb${number}`",
+  "json": "\"a\\nb1\"",
+  "match": true
+ },
+ {
+  "name": "template 167",
+  "types": "type T=`${boolean}-${null}`",
+  "json": "\"true-null\"",
+  "match": true
+ },
+ {
+  "name": "template 168",
+  "types": "type T=`${undefined}`",
+  "json": "\"undefined\"",
+  "match": true
+ },
+ {
+  "name": "filter 35",
+  "types": "type T=Exclude<boolean,true>",
+  "json": "true",
+  "match": false,
+  "why": "TS2322: Type 'true' is not assignable to type 'false'."
+ },
+ {
+  "name": "filter 36",
+  "types": "type T=Exclude<boolean,true>",
+  "json": "false",
+  "match": true
+ },
+ {
+  "name": "filter 37",
+  "types": "type T=Extract<boolean|string,true>",
+  "json": "true",
+  "match": true
+ },
+ {
+  "name": "filter 38",
+  "types": "type T=Extract<boolean|string,true>",
+  "json": "false",
+  "match": false,
+  "why": "TS2322: Type 'false' is not assignable to type 'true'."
+ },
+ {
+  "name": "filter 39",
+  "types": "type T=Extract<boolean|string,true>",
+  "json": "\"a\"",
+  "match": false,
+  "why": "TS2322: Type '\"a\"' is not assignable to type 'true'."
+ },
+ {
+  "name": "filter 40",
+  "types": "type T=Exclude<string|undefined,undefined>",
+  "json": "\"a\"",
+  "match": true
+ },
+ {
+  "name": "filter 41",
+  "types": "type T=Exclude<1|2|\"1\",number>",
+  "json": "1",
+  "match": false,
+  "why": "TS2322: Type '1' is not assignable to type '\"1\"'."
+ },
+ {
+  "name": "filter 42",
+  "types": "type T=Exclude<1|2|\"1\",number>",
+  "json": "\"1\"",
+  "match": true
+ },
+ {
+  "name": "filter 43",
+  "types": "type T=Exclude<{a:1}|null,null>",
+  "json": "{\"a\":1}",
+  "match": true
+ },
+ {
+  "name": "filter 44",
+  "types": "type T=Exclude<{a:1}|null,null>",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type '{ a: 1; }'."
+ },
+ {
+  "name": "filter 45",
+  "types": "type T=Exclude<{a:1}|\"x\",string>",
+  "json": "{\"a\":1}",
+  "match": true
+ },
+ {
+  "name": "filter 46",
+  "types": "type T=Exclude<{a:1}|\"x\",string>",
+  "json": "\"x\"",
+  "match": false,
+  "why": "TS2322: Type 'string' is not assignable to type '{ a: 1; }'."
+ },
+ {
+  "name": "filter 47",
+  "types": "type T=Exclude<never,string>",
+  "json": "1",
+  "match": false,
+  "why": "TS2322: Type '1' is not assignable to type 'never'."
+ },
+ {
+  "name": "filter 48",
+  "types": "type T=Extract<{k:\"a\";v?:1}|{k:\"b\";v:2},{k:\"a\";v:1}>",
+  "json": "{\"k\":\"a\"}",
+  "match": false,
+  "why": "TS2322: Type '{ k: \"a\"; }' is not assignable to type 'never'."
+ },
+ {
+  "name": "filter 49",
+  "types": "type T=Extract<{k:\"a\";v?:1}|{k:\"b\";v:2},{k:\"a\";v:1}>",
+  "json": "{\"k\":\"b\",\"v\":2}",
+  "match": false,
+  "why": "TS2322: Type '{ k: \"b\"; v: 2; }' is not assignable to type 'never'."
+ },
+ {
+  "name": "filter 50",
+  "types": "type T=Extract<{k:\"a\"|\"b\"}|{k:\"c\"},{k:\"a\"}>",
+  "json": "{\"k\":\"a\"}",
+  "match": false,
+  "why": "TS2322: Type '{ k: \"a\"; }' is not assignable to type 'never'."
+ },
+ {
+  "name": "filter 51",
+  "types": "type T=Extract<{k:\"a\"|\"b\"}|{k:\"c\"},{k:\"a\"}>",
+  "json": "{\"k\":\"c\"}",
+  "match": false,
+  "why": "TS2322: Type '{ k: \"c\"; }' is not assignable to type 'never'."
+ },
+ {
+  "name": "keyof 12",
+  "types": "interface N{n?:N;k:keyof N;i:N[\"j\"];j:number} type T=N",
+  "json": "{\"k\":\"n\",\"i\":1,\"j\":2}",
+  "match": true
+ },
+ {
+  "name": "keyof 13",
+  "types": "interface N{n?:N;k:keyof N;i:N[\"j\"];j:number} type T=N",
+  "json": "{\"k\":\"q\",\"i\":1,\"j\":2}",
+  "match": false,
+  "why": "TS2322: Type '{ k: \"q\"; i: 1; j: 2; }' is not assignable to type 'N'."
+ },
+ {
+  "name": "keyof 14",
+  "types": "interface N{n?:N;k:keyof N;i:N[\"j\"];j:number} type T=N",
+  "json": "{\"k\":\"n\",\"i\":\"1\",\"j\":2}",
+  "match": false,
+  "why": "TS2322: Type '{ k: \"n\"; i: \"1\"; j: 2; }' is not assignable to type 'N'."
+ },
+ {
+  "name": "keyof 15",
+  "types": "type N={k:keyof N;i:N[\"j\"];j:number}; type T=N",
+  "json": "{\"k\":\"j\",\"i\":1,\"j\":2}",
+  "match": true
+ },
+ {
+  "name": "keyof 16",
+  "types": "type N={k:keyof N;i:N[\"j\"];j:number}; type T=N",
+  "json": "{\"k\":\"q\",\"i\":1,\"j\":2}",
+  "match": false,
+  "why": "TS2322: Type '{ k: \"q\"; i: 1; j: 2; }' is not assignable to type 'N'."
+ },
+ {
+  "name": "filter 52",
+  "types": "interface N{n:NonNullable<N|null>|1;v:Exclude<N|\"a\",\"a\">|1} type T=N",
+  "json": "{\"n\":1,\"v\":1}",
+  "match": true
+ },
+ {
+  "name": "filter 53",
+  "types": "interface N{n:NonNullable<N|null>|1;v:Exclude<N|\"a\",\"a\">|1} type T=N",
+  "json": "{\"n\":1,\"v\":\"a\"}",
+  "match": false,
+  "why": "TS2322: Type '{ n: 1; v: \"a\"; }' is not assignable to type 'N'."
+ },
+ {
+  "name": "indexed 26",
+  "types": "type E={t:\"a\";x:1}|{t:\"b\";y:2}; type T=E[\"t\"]",
+  "json": "\"a\"",
+  "match": true
+ },
+ {
+  "name": "indexed 27",
+  "types": "type E={t:\"a\";x:1}|{t:\"b\";y:2}; type T=E[\"t\"]",
+  "json": "\"b\"",
+  "match": true
+ },
+ {
+  "name": "indexed 28",
+  "types": "type E={t:\"a\";x:1}|{t:\"b\";y:2}; type T=E[\"t\"]",
+  "json": "\"c\"",
+  "match": false,
+  "why": "TS2322: Type '\"c\"' is not assignable to type '\"a\" | \"b\"'."
+ },
+ {
+  "name": "mapped 81",
+  "types": "type T={a?:{b:1}}; type U=1; type M<X>={[K in keyof X]-?:X[K]}; ",
+  "json": "{\"a\":{\"b\":1}}",
+  "match": true
+ },
+ {
+  "name": "mapped 82",
+  "types": "type T={a?:{b:1}}; type U=1; type M<X>={[K in keyof X]-?:X[K]}; ",
+  "json": "{}",
+  "match": true
+ },
+ {
+  "name": "mapped 83",
+  "types": "type M<X>={[K in keyof X]-?:X[K]}; type T=M<{a?:{b:1}}>[\"a\"][\"b\"]",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "mapped 84",
+  "types": "type M<X>={[K in keyof X]-?:X[K]}; type T=M<{a?:{b:1}}>[\"a\"][\"b\"]",
+  "json": "2",
+  "match": false,
+  "why": "TS2322: Type '2' is not assignable to type '1'."
+ },
+ {
+  "name": "mapped 85",
+  "types": "type M<X>={[K in keyof X]?:X[K]|null}; type T=M<{a:1;b:2}>&{z:1}",
+  "json": "{\"z\":1,\"a\":null}",
+  "match": true
+ },
+ {
+  "name": "mapped 86",
+  "types": "type M<X>={[K in keyof X]?:X[K]|null}; type T=M<{a:1;b:2}>&{z:1}",
+  "json": "{\"z\":1,\"b\":1}",
+  "match": false,
+  "why": "TS2322: Type '{ z: 1; b: 1; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "mapped 87",
+  "types": "type T={[K in \"a\"|\"b\"]:K}",
+  "json": "{\"a\":\"a\",\"b\":\"b\"}",
+  "match": true
+ },
+ {
+  "name": "mapped 88",
+  "types": "type T={[K in \"a\"|\"b\"]:K}",
+  "json": "{\"a\":\"b\",\"b\":\"a\"}",
+  "match": false,
+  "why": "TS2322: Type '{ a: \"b\"; b: \"a\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "mapped 89",
+  "types": "type T={readonly [K in \"a\"]:{[J in \"b\"]:`${K}${J}`}}",
+  "json": "{\"a\":{\"b\":\"ab\"}}",
+  "match": true
+ },
+ {
+  "name": "mapped 90",
+  "types": "type T={readonly [K in \"a\"]:{[J in \"b\"]:`${K}${J}`}}",
+  "json": "{\"a\":{\"b\":\"a\"}}",
+  "match": false,
+  "why": "TS2322: Type '{ a: { b: \"a\"; }; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "filter 54",
+  "types": "type M<A>={[K in Exclude<keyof A,\"a\">]:A[K]};type T=M<{a:1;b?:2;c:3}>",
+  "json": "{\"c\":3}",
+  "match": false,
+  "why": "TS2741: Property 'b' is missing in type '{ c: 3; }' but required in type 'T'."
+ },
+ {
+  "name": "filter 55",
+  "types": "type M<A>={[K in Exclude<keyof A,\"a\">]:A[K]};type T=M<{a:1;b?:2;c:3}>",
+  "json": "{\"b\":2,\"c\":3}",
+  "match": true
+ },
+ {
+  "name": "mapped 91",
+  "types": "type M<A>={[K in keyof Omit<A,\"a\">]:Omit<A,\"a\">[K]};type T=M<{a:1;b?:2;c:3}>",
+  "json": "{\"c\":3}",
+  "match": true
+ },
+ {
+  "name": "template 169",
+  "types": "enum E{A=\"a\"} type R=Record<E,1>;type T=`${keyof R}`",
+  "json": "\"a\"",
+  "match": true
+ },
+ {
+  "name": "intersection 3",
+  "types": "type T=(\"a\"|\"b\")&string",
+  "json": "\"a\"",
+  "match": true
+ },
+ {
+  "name": "intersection 4",
+  "types": "type T=(\"a\"|\"b\")&string",
+  "json": "\"c\"",
+  "match": false,
+  "why": "TS2322: Type '\"c\"' is not assignable to type 'T'."
+ },
+ {
+  "name": "intersection 5",
+  "types": "type T=(\"a\"|\"b\")&(\"b\"|\"c\")",
+  "json": "\"b\"",
+  "match": true
+ },
+ {
+  "name": "intersection 6",
+  "types": "type T=(\"a\"|\"b\")&(\"b\"|\"c\")",
+  "json": "\"a\"",
+  "match": false,
+  "why": "TS2322: Type '\"a\"' is not assignable to type '\"b\"'."
+ },
+ {
+  "name": "indexed 29",
+  "types": "type T=Pick<{a:1;b:2},\"a\">[\"a\"]",
+  "json": "1",
+  "match": true
+ },
+ {
+  "name": "indexed 30",
+  "types": "type T=(readonly string[])[number]",
+  "json": "\"a\"",
+  "match": true
+ },
+ {
+  "name": "mapped 92",
+  "types": "type T={[K in keyof {a:1}]:K}",
+  "json": "{\"a\":\"a\"}",
+  "match": true
+ }
+]

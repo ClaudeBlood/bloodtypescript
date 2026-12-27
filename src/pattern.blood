@@ -1,0 +1,312 @@
+namespace bloodtype
+
+/// What may stand in a gap of a template literal type.
+@derive(Copy, Eq)
+pub enum PatternHole {
+    /// `${string}`
+    Text,
+    /// `${number}`
+    Number,
+}
+
+/// A text, a gap, a text, and so on. There is one text more than gaps.
+pub struct PatternParts {
+    pub texts: Vec<str>,
+    pub holes: Vec<PatternHole>,
+}
+
+/// True if a text fits a template literal type, by the rules of the TypeScript compiler: from left to right, a gap ends
+/// at the first place where the text after it is found, a gap directly before another gap takes one character, and the
+/// last gap takes the rest. Nothing is tried twice, so `a-b-1` does not fit `${string}-${number}`.
+pub fn pattern_matches(texts: [str], holes: [PatternHole], value: [u8]) -> bool {
+    let n = holes.len()
+    if n == 0u64 || texts.len() != n + 1u64 { return false }
+    let head: [u8] = texts[0u64]
+    let tail: [u8] = texts[n]
+    if value.len() < head.len() || value.len() - head.len() < tail.len() { return false }
+    let end = value.len() - tail.len()
+    if !has_bytes_at(value, 0u64, head) || !has_bytes_at(value, end, tail) { return false }
+    let pos = head.len()
+    for i in 0..n {
+        let to = end
+        let skip: u64 = 0
+        if i + 1u64 < n {
+            let next: [u8] = texts[i + 1u64]
+            if next.len() == 0u64 {
+                if pos >= end { return false }
+                to = std.num.min(pos + char_len(value[pos]), end)
+            } else {
+                let .Some(found) = find_bytes(value[0u64..end], pos, next) else { return false }
+                to = found
+                skip = next.len()
+            }
+        }
+        if holes[i] == .Number && !is_number_text(value[pos..to]) { return false }
+        pos = to + skip
+    }
+    true
+}
+
+fn has_bytes_at(value: [u8], at: u64, want: [u8]) -> bool {
+    if at > value.len() || value.len() - at < want.len() { return false }
+    for i in 0..want.len() {
+        if value[at + i] != want[i] { return false }
+    }
+    true
+}
+
+fn find_bytes(value: [u8], from: u64, want: [u8]) -> Option<u64> {
+    if want.len() > value.len() { return .None }
+    let last = value.len() - want.len()
+    let at = from
+    while at <= last {
+        if has_bytes_at(value, at, want) { return .Some(at) }
+        at += 1u64
+    }
+    .None
+}
+
+/// The length of a character from its first byte.
+fn char_len(first: u8) -> u64 {
+    if first < 0xc0u8 { 1u64 } else if first < 0xe0u8 { 2u64 } else if first < 0xf0u8 { 3u64 } else { 4u64 }
+}
+
+/// The length of the JavaScript white space at `at`, or 0.
+fn space_len(s: [u8], at: u64) -> u64 {
+    if at >= s.len() { return 0u64 }
+    let b = s[at]
+    if b == 0x20u8 || (b >= 0x09u8 && b <= 0x0du8) { return 1u64 }
+    if b < 0x80u8 { return 0u64 }
+    if has_bytes_at(s, at, b"\xc2\xa0") { return 2u64 }
+    if s.len() - at < 3u64 { return 0u64 }
+    let c = s[at + 1u64]
+    let d = s[at + 2u64]
+    // U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF.
+    let is_space = match b {
+        0xe1u8 => c == 0x9au8 && d == 0x80u8,
+        0xe2u8 => (c == 0x80u8 && ((d >= 0x80u8 && d <= 0x8au8) || d == 0xa8u8 || d == 0xa9u8 || d == 0xafu8)) || (c == 0x81u8 && d == 0x9fu8),
+        0xe3u8 => c == 0x80u8 && d == 0x80u8,
+        0xefu8 => c == 0xbbu8 && d == 0xbfu8,
+        _ => false,
+    }
+    if is_space { 3u64 } else { 0u64 }
+}
+
+/// True if JavaScript's `Number(s)` is finite and `s` is not empty. White space alone is 0.
+fn is_number_text(s: [u8]) -> bool {
+    if s.len() == 0u64 { return false }
+    let from: u64 = 0
+    while from < s.len() {
+        let n = space_len(s, from)
+        if n == 0u64 { break }
+        from += n
+    }
+    if from >= s.len() { return true }
+    // White space may follow the number, but nothing may follow the white space.
+    let to = from
+    while to < s.len() && space_len(s, to) == 0u64 { to += 1u64 }
+    let at = to
+    while at < s.len() {
+        let n = space_len(s, at)
+        if n == 0u64 { return false }
+        at += n
+    }
+    is_finite_number(s[from..to])
+}
+
+fn is_finite_number(s: [u8]) -> bool {
+    if s.len() > 2u64 && s[0u64] == '0' {
+        let base: u8 = match s[1u64] {
+            'x' | 'X' => 16u8,
+            'o' | 'O' => 8u8,
+            'b' | 'B' => 2u8,
+            _ => 0u8,
+        }
+        if base > 0u8 {
+            let total: f64 = 0.0
+            for b in s[2u64..] {
+                let digit: u8 = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10u8 } else if b >= 'A' && b <= 'F' { b - 'A' + 10u8 } else { 99u8 }
+                if digit >= base { return false }
+                total = total * base.to_f64() + digit.to_f64()
+            }
+            return std.f64.is_finite(total)
+        }
+    }
+    let i: u64 = 0
+    if i < s.len() && (s[i] == '+' || s[i] == '-') { i += 1u64 }
+    let whole = i
+    while i < s.len() && is_digit(s[i]) { i += 1u64 }
+    let whole_end = i
+    let part = i
+    if i < s.len() && s[i] == '.' {
+        i += 1u64
+        part = i
+        while i < s.len() && is_digit(s[i]) { i += 1u64 }
+    }
+    let part_end = i
+    if whole_end == whole && part_end == part { return false }
+    let is_small = false
+    let power = i
+    if i < s.len() {
+        if s[i] != 'e' && s[i] != 'E' { return false }
+        i += 1u64
+        if i < s.len() && (s[i] == '+' || s[i] == '-') {
+            is_small = s[i] == '-'
+            i += 1u64
+        }
+        power = i
+        while i < s.len() && is_digit(s[i]) { i += 1u64 }
+        if i == power || i < s.len() { return false }
+    }
+    while power < s.len() && s[power] == '0' { power += 1u64 }
+    let is_zero = true
+    for b in s[whole..part_end] { if b != '0' && b != '.' { is_zero = false } }
+    if is_zero || is_small && s.len() - power > 9u64 { return true }
+    if s.len() - power > 9u64 { return false }
+    // Written again the way every parser takes it.
+    while whole < whole_end && s[whole] == '0' { whole += 1u64 }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    if whole == whole_end { out.push_byte('0') }
+    out.push_bytes(s[whole..whole_end])
+    out.push_byte('.')
+    out.push_bytes(s[part..part_end])
+    out.push_byte('0')
+    if power < s.len() {
+        out.push_byte('e')
+        if is_small { out.push_byte('-') }
+        out.push_bytes(s[power..])
+    }
+    let value = try { std.num.parse_f64_bytes(out.view_of())? } catch { _ => return false }
+    std.f64.is_finite(value)
+}
+
+fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// The same as `pattern_matches` for the raw inside of a JSON text.
+fn raw_matches_pattern(texts: [str], holes: [PatternHole], raw: [u8]) -> bool {
+    for b in raw {
+        if b == '\\' {
+            let plain = unescape_json(raw)
+            return pattern_matches(texts, holes, plain.view_of())
+        }
+    }
+    pattern_matches(texts, holes, raw)
+}
+
+/// Four hex digits at `at`.
+fn hex4(raw: [u8], at: u64) -> Option<u32> {
+    if at > raw.len() || raw.len() - at < 4u64 { return .None }
+    let v: u32 = 0
+    for b in raw[at..at + 4u64] {
+        let digit: u8 = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10u8 } else if b >= 'A' && b <= 'F' { b - 'A' + 10u8 } else { return .None }
+        v = v * 16u32 + digit.to_u32()
+    }
+    .Some(v)
+}
+
+/// The bytes of a JSON text. Half of a surrogate pair is kept as a character of three bytes, so nothing is lost.
+fn unescape_json(raw: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw[i]
+        i += 1u64
+        if b != '\\' || i >= raw.len() {
+            out.push(b)
+            continue
+        }
+        let e = raw[i]
+        i += 1u64
+        match e {
+            'n' => out.push(10u8),
+            't' => out.push(9u8),
+            'r' => out.push(13u8),
+            'b' => out.push(8u8),
+            'f' => out.push(12u8),
+            'u' => {
+                let .Some(first) = hex4(raw, i) else { continue }
+                i += 4u64
+                let c = first
+                if c >= 0xd800u32 && c < 0xdc00u32 && has_bytes_at(raw, i, b"\\u") {
+                    if hex4(raw, i + 2u64) is .Some(low) {
+                        if low >= 0xdc00u32 && low < 0xe000u32 {
+                            c = 0x10000u32 + (c - 0xd800u32) * 1024u32 + (low - 0xdc00u32)
+                            i += 6u64
+                        }
+                    }
+                }
+                push_char(mut out, c)
+            },
+            _ => out.push(e),
+        }
+    }
+    out
+}
+
+fn push_char(mut out: Vec<u8>, c: u32) {
+    if c < 0x80u32 {
+        out.push(c.to_u8())
+        return
+    }
+    if c < 0x800u32 {
+        out.push((0xc0u32 | (c >> 6u32)).to_u8())
+    } else {
+        if c < 0x10000u32 {
+            out.push((0xe0u32 | (c >> 12u32)).to_u8())
+        } else {
+            out.push((0xf0u32 | (c >> 18u32)).to_u8())
+            out.push((0x80u32 | ((c >> 12u32) & 0x3fu32)).to_u8())
+        }
+        out.push((0x80u32 | ((c >> 6u32) & 0x3fu32)).to_u8())
+    }
+    out.push((0x80u32 | (c & 0x3fu32)).to_u8())
+}
+
+/// The type as it is written in TypeScript, cut to the length of a preview.
+fn describe_pattern(texts: [str], holes: [PatternHole]) -> str {
+    let all: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..texts.len() {
+        all.push_str(texts[i])
+        if i < holes.len() {
+            all.push_str(if holes[i] == .Number { "$${number}" } else { "$${string}" })
+        }
+        // Enough for the preview, however long the type is.
+        if all.len() > 1000u64 { break }
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_byte('`')
+    push_escaped_preview(mut out, all.view_of(), MAX_PREVIEW_CHARS)
+    out.push_byte('`')
+    out.into_str_lossy()
+}
+
+@inline(never)
+fn check_pattern(
+    model: Model,
+    texts: [str],
+    holes: [PatternHole],
+    c: Checker,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    silent: bool,
+    mut errors: Vec<CheckError>,
+    kind: std.json.Kind,
+    start: u64,
+) -> u8 {
+    if kind is .Str {
+        let raw = try { p.read_str_raw()? } catch { b => {
+            push_bad(model, c, opts, silent, mut errors, b)
+            return STEP_SYNTAX
+        } }
+        if raw_matches_pattern(texts, holes, raw) { return STEP_OK }
+        if !silent {
+            let shown: std.bytes.Bytes = std.bytes.Bytes.new()
+            push_escaped_preview(mut shown, raw, MAX_PREVIEW_CHARS)
+            let message = "expected ${describe_pattern(texts, holes)}, got string \"${shown.into_str_lossy()}\""
+            push_err(model, c, opts, silent, mut errors, start, message)
+        }
+        return STEP_MISMATCH
+    }
+    let expected = if silent { "" } else { describe_pattern(texts, holes) }
+    step_from_syn(fail_mismatch(model, c, mut p, opts, silent, mut errors, expected, kind, start))
+}

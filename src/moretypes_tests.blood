@@ -1,0 +1,159 @@
+namespace bloodtype
+
+// What the compiler accepts is in tests/moretypes.json. Here: messages, what is still refused, and hostile files.
+
+test "messages for the new types" {
+    provide { std.sys.MemFs } {
+        expect("type T = { id: `usr_$${number}` }", "{\"id\":\"usr_x\"}", "id: expected `usr_$${number}`, got string \"usr_x\"")
+        expect("type T = `a$${string}`", "5", ": expected `a$${string}`, got number 5")
+        expect("type T = { v: `a$${string}` | null }", "{\"v\":true}", "v: expected `a$${string}` | null, got boolean true")
+        expect("interface A { a: 1; b: 2 }\ntype T = { k: keyof A }", "{\"k\":\"c\"}", "k: expected \"a\" | \"b\", got string \"c\"")
+        expect("interface A { a?: { n: number } }\ntype T = { v: A['a'] }", "{\"v\":{\"n\":\"x\"}}", "v.n: expected number, got string \"x\"")
+        expect("type T = { [K in 'a' | 'b']: K }", "{\"a\":\"b\"}", "a: expected \"a\", got string \"b\"; b: missing")
+        expect_as("type M<X> = { readonly [K in keyof X]?: X[K] }\ntype T = M<{ a: 1 }>", "{\"a\":1,\"z\":1}", "z: unknown field", true)
+        expect_as("type T = { [K in string]: 1 }", "{\"a\":1,\"z\":1}", "ok", true)
+    }
+}
+
+test "filters that the model cannot decide are refused" {
+    provide { std.sys.MemFs } {
+        let exclude = "1: 'Exclude' with types like these is not supported"
+        let extract = "1: 'Extract' with types like these is not supported"
+        expect("type T = Exclude<any, 'a'>", "1", "1: 'Exclude' of any or unknown is not supported")
+        expect("type T = Extract<unknown, 'a'>", "1", "1: 'Extract' of any or unknown is not supported")
+        expect("enum E { A = 'a' } type T = Exclude<'a' | 'b', E>", "\"a\"", exclude)
+        expect("enum E { A = 'a' } type T = Exclude<keyof Record<E, 1>, 'a'>", "\"a\"", exclude)
+        expect("enum E { A } type T = Exclude<number | 'x', E>", "1", exclude)
+        expect("type T = Exclude<readonly string[] | 1, string[]>", "1", exclude)
+        expect("type T = Exclude<string | { a: 1 }, { length: number }>", "1", exclude)
+        expect("type T = Exclude<{ a: 1 } | 1, { a?: 1 }>", "1", exclude)
+        expect("type T = Exclude<{ k: boolean } | 1, { k: true } | { k: false }>", "1", exclude)
+        expect("type T = Extract<{ toString: 1 } | { a: 1 }, { toString: unknown }>", "1", extract)
+        expect("type T = Exclude<`a$${string}` | 1, `$${string}b`>", "1", exclude)
+        expect("type T = Exclude<'a'>", "1", "1: 'Exclude' needs 2 type arguments")
+        expect("type T = NonNullable<'a', 'b'>", "1", "1: 'NonNullable' needs 1 type arguments")
+    }
+}
+
+test "keyof and indexed access that are still refused" {
+    provide { std.sys.MemFs } {
+        let not_one = "1: keyof of something that is not one object type is not supported"
+        for types in ["type T = keyof ({ a: 1 } | { b: 1 })", "type T = keyof string", "type T = keyof any", "type T = keyof 1[]", "type T = keyof never", "type T = keyof null"] { expect(types, "\"a\"", not_one) }
+        expect("type T = keyof Record<string, 1>", "\"a\"", "1: keyof of a type with an index signature is not supported")
+        expect("type T = keyof { 0: 1 }", "\"0\"", "1: keyof of a type with the number '0' as a field name is not supported")
+        expect("type T = keyof ({ k: 'a' } & { k: 'b' })", "\"k\"", "1: keyof of this intersection is not supported")
+        expect("type T = ({ k: 'a'; v: 1 } & { k: 'b'; v: 1 })['v']", "1", "1: indexed access to this intersection is not supported")
+        expect("type T = { a: 1 }['b']", "1", "1: the type has no field 'b'")
+        expect("type T = ({ a: 1 } | null)['a']", "1", "1: indexed access to something that is not an object type, array or tuple is not supported")
+        expect("type T = { a?: { b: 1 } }['a']['b']", "1", "1: indexed access to something that is not an object type, array or tuple is not supported")
+        expect("type T = string[]['length']", "1", "1: indexed access to something that is not an object type, array or tuple is not supported")
+        expect("type T = [1, 2][5]", "1", "1: this kind of indexed access is not supported")
+        expect("type T = { a: 1 }[string]", "1", "1: this kind of indexed access is not supported")
+        expect("declare const u: unique symbol\ntype T = unique symbol", "1", "2: unique symbol is not supported")
+        expect("type T = keyof typeof x", "1", "1: typeof is not supported")
+    }
+}
+
+test "mapped types that are still refused" {
+    provide { std.sys.MemFs } {
+        expect("type T = { [K in 'a' as `x$${K}`]: 1 }", "{}", "1: a mapped type with 'as' is not supported")
+        expect("type T = { [K in 'a'] }", "{}", "1: a mapped type without a type for its fields is not supported")
+        expect("type T = { [K in 1 | 2]: 1 }", "{}", "1: a mapped type over something other than text literals is not supported")
+        expect("type T = { [K in number]: 1 }", "{}", "1: a mapped type over something other than text literals is not supported")
+        expect("type T = { [K in `a$${string}`]: 1 }", "{}", "1: a mapped type over something other than text literals is not supported")
+        expect("enum E { A = 'a' } type T = { [K in E | 'a']: 1 }", "{}", "1: a mapped type with the key 'a' twice is not supported")
+        // The compiler maps the items of an array, and every member of a union.
+        expect("type M<X> = { [K in keyof X]: 1 }\ntype T = M<string[]>", "[]", "1: keyof of something that is not one object type is not supported")
+        expect("type M<X> = { [K in keyof X]: 1 }\ntype T = M<{ a: 1 } | { b: 1 }>", "{}", "1: keyof of something that is not one object type is not supported")
+        // Whether these keep the `?` of X is decided by how the compiler works them out.
+        let unclear = "2: a mapped type over keys written like this is not supported"
+        expect("type Q<X> = keyof X\ntype M<X> = { [K in Q<X>]: 1 }\ntype T = M<{ a?: 1 }>", "{}", unclear)
+        expect("type Q = 1\ntype M<X, A extends keyof X, B extends A> = { [K in B]: 1 }\ntype T = M<{ a?: 1 }, 'a', 'a'>", "{}", unclear)
+        expect("type Q = 1\ntype M<X> = { [K in keyof X | never]: 1 }\ntype T = M<{ a?: 1 }>", "{}", unclear)
+        expect("type Q = 1\ntype M<X> = { [K in keyof X & {}]: 1 }\ntype T = M<{ a?: 1 }>", "{}", unclear)
+    }
+}
+
+test "template literal types that are still refused" {
+    provide { std.sys.MemFs } {
+        for types in ["type T = `$${any}`", "type T = `$${bigint}`", "type T = `$${void}`", "type T = `$${{ a: 1 }}`", "type T = `$${string[]}`", "type T = `$${1e21}`", "type T = `$${1e-7}`"] {
+            expect(types, "\"a\"", "1: this type inside a template literal type is not supported")
+        }
+        expect("type T = Uppercase<'a'>", "\"A\"", "1: 'Uppercase' is not declared here, and is not a supported global type")
+        expect("type T = Record<`a$${string}`, 1>", "{}", "1: field names must be text literals here")
+    }
+}
+
+test "interfaces declared twice must have the same type parameters" {
+    provide { std.sys.MemFs } {
+        let different = "2: an interface declared twice with different type parameters is not supported"
+        expect("interface G<X> { a: X }\ninterface G<Y> { b: Y }\ntype T = G<1>", "{}", different)
+        expect("interface G<X> { a: X }\ninterface G { b: 1 }\ntype T = G<1>", "{}", different)
+        expect("interface G { a: 1 }\ninterface G<X> { b: 1 }\ntype T = G", "{}", different)
+        expect("interface G<X> { a: X }\ninterface G<X, Y> { b: Y }\ntype T = G<1>", "{}", different)
+        expect("interface G<X = 1> { a: X }\ninterface G<X = 2> { b: X }\ntype T = G", "{}", different)
+        expect("interface G<X> { a: X }\ninterface G<X = 2> { b: X }\ntype T = G", "{}", different)
+    }
+}
+
+test "types that need themselves are refused, and fields of the same type are not" {
+    provide { std.sys.MemFs } {
+        expect("type T = NonNullable<T | null>", "1", "1: this type needs itself to be worked out")
+        expect("type T = T['a']", "1", "1: this type needs itself to be worked out")
+        expect("type T = `$${T}`", "1", "1: this type needs itself to be worked out")
+        expect("type T = { [K in keyof T]: 1 }", "1", "1: this type needs itself to be worked out")
+        expect("interface T { a: T['b']; b: T['a'] }", "{}", "1: this type is nested too deep or never ends")
+        expect("interface T { a: T['b'] | null; b: { c: keyof T } }", "{\"a\":{\"c\":\"b\"},\"b\":{\"c\":\"x\"}}", "b.c: expected \"a\" | \"b\", got string \"x\"")
+        expect("interface T { a: T['zz'] }", "{}", "1: the type has no field 'zz'")
+    }
+}
+
+test "type files made to take for ever are refused" {
+    provide { std.sys.MemFs } {
+        let steps = "1: this type takes too many steps to work out"
+        for first in ["`$${string}x`", "'xy'"] {
+            let types: std.bytes.Bytes = std.bytes.Bytes.new()
+            types.push_str("type A0 = $first; ")
+            for i in 1u64..50u64 { types.push_str("type A$i = `$${A${i - 1u64}}$${A${i - 1u64}}`; ") }
+            types.push_str("type T = A49")
+            expect(types.into_str_lossy(), "1", steps)
+        }
+        let nested: std.bytes.Bytes = std.bytes.Bytes.new()
+        for i in 0u64..40u64 { nested.push_str("{ [K$i in 'a' | 'b']: ") }
+        nested.push_byte('1')
+        for _ in 0u64..40u64 { nested.push_str(" }['a' | 'b']") }
+        let got = verdict("type T = ${nested.into_str_lossy()}", "1", false)
+        assert got == steps || got.contains("expands to more than")
+        let digits = "type D = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9\n"
+        expect("${digits}type T = `$${D}$${D}$${D}$${D}$${D}`", "1", "2: this template literal type stands for more than 10000 types")
+        let pairs: std.bytes.Bytes = std.bytes.Bytes.new()
+        pairs.push_str("type A0 = { a: 1 }; type B0 = { a: 1 }; ")
+        for i in 1u64..23u64 {
+            let k = i - 1u64
+            pairs.push_str("type A$i = { a: A$k; b: A$k }; type B$i = { a: B$k; b: B$k }; ")
+        }
+        expect("${pairs.into_str_lossy()}type T = Exclude<A22 | 1, B22>", "1", steps)
+        let text: std.bytes.Bytes = std.bytes.Bytes.new()
+        for _ in 0u64..100000u64 { text.push_byte('a') }
+        expect("type T = `$${string}ab$${string}ab$${number}`", "\"${text.into_str_lossy()}\"", ": expected `$${string}ab$${string}ab$${number}`, got string \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...\"")
+    }
+}
+
+test "an object type that lost all its fields" {
+    provide { std.sys.MemFs } {
+        for none in ["Omit<{ a: 1 }, 'a'>", "Record<Exclude<'a', 'a'>, 1>", "Partial<Pick<{ a: 1 }, never>>", "{ [K in never]: 1 }"] {
+            expect("type T = $none", "5", "ok")
+            expect("type T = $none", "null", ": expected non-null value, got null")
+            expect_as("type T = $none & { b: 1 }", "{\"b\":1,\"z\":1}", "z: unknown field", true)
+            expect("interface T extends N { b: 1 }\ntype N = $none", "{}", "b: missing")
+            expect("type T = keyof $none | 'z'", "\"a\"", ": expected \"z\", got string \"a\"")
+        }
+    }
+}
+
+test "a constraint on only one of two declarations" {
+    provide { std.sys.MemFs } {
+        expect("interface G<X extends string> { a: X }\ninterface G<X> { b: X }\ntype T = G<'a'>", "{\"a\":\"a\"}", "b: missing")
+        expect("interface G<X> { a: X }\ninterface G<X extends string> { b: X }\ntype T = G<'a'>", "{}", "2: an interface declared twice with different type parameters is not supported")
+    }
+}

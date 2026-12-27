@@ -1,0 +1,57 @@
+namespace bloodtype
+
+fn fits(texts: [str], holes: [PatternHole], raw: str) -> bool { raw_matches_pattern(texts, holes, raw) }
+
+test "a gap ends at the first place where the next text is found" {
+    // `${string}-${number}`
+    let texts: Vec<str> = ["", "-", ""]
+    let holes: Vec<PatternHole> = [.Text, .Number]
+    for good in ["a-1", "-1", "--1", "a- ", "a-0x1f"] { assert fits(texts, holes, good) }
+    for bad in ["a-b-1", "a", "a-", "", "1", "a-1x"] { assert !fits(texts, holes, bad) }
+}
+
+test "a gap before another gap takes one character" {
+    // `${string}${number}`
+    let texts: Vec<str> = ["", "", ""]
+    let holes: Vec<PatternHole> = [.Text, .Number]
+    for good in ["a1", "12", "\u{e9}1", "\u{1f600}1", "\\ud83d\\ude001", "\\ud8001", "\\u00e91", "\\n1"] { assert fits(texts, holes, good) }
+    for bad in ["", "1", "ab1", "e\u{301}1", "\\ud800\\ud8001", "\\ude00\\ud8001"] { assert !fits(texts, holes, bad) }
+}
+
+test "the texts at both ends do not overlap" {
+    let texts: Vec<str> = ["ab", "ab"]
+    let holes: Vec<PatternHole> = [.Text]
+    assert fits(texts, holes, "abab")
+    assert fits(texts, holes, "abxab")
+    for bad in ["ab", "aba", "bab", "aab"] { assert !fits(texts, holes, bad) }
+}
+
+test "numbers are what JavaScript reads as finite numbers" {
+    for good in ["0", " 1 ", " ", "\t", "\u{a0}1", "\u{feff}1", "\u{3000}1\u{2028}", "+1", "-1.5e-3", ".5", "5.", "007", "0x1F", "0b10", "0O17", "1e308", "1e-99999999999", "0e99999999999", "1e0000000000005", "-0"] {
+        let bytes: [u8] = good
+        assert is_number_text(bytes)
+    }
+    for bad in ["", ".", "+", "-", "e5", "1e", "1e+", "1_0", "0x", "0b2", "0o8", "-0x1", "1e400", "1e99999999999", "Infinity", "NaN", "1 2", "- 1", "1n", "\u{180e}1", "\u{200b}1", "\u{85}1", "0xg", "1.2.3", "--1"] {
+        let bytes: [u8] = bad
+        assert !is_number_text(bytes)
+    }
+}
+
+test "broken bytes and lists do not trap" {
+    let texts: Vec<str> = ["", "", "", "x", ""]
+    let holes: Vec<PatternHole> = [.Text, .Text, .Number, .Number]
+    for raw in ["\\", "\\u", "\\u12", "\\ud800\\u", "\\ud800\\udc", "\\uzzzz", "\\ud800\\ud800", "x", "\\\\x"] { let _ = fits(texts, holes, raw) }
+    let cut: Vec<u8> = [0xe2u8]
+    assert !is_number_text(cut.view_of())
+    let _ = pattern_matches(texts.view_of(), holes.view_of(), cut.view_of())
+    cut.push(0x80u8)
+    let _ = pattern_matches(texts.view_of(), holes.view_of(), cut.view_of())
+    assert !pattern_matches(texts.view_of(), [], cut.view_of())
+    assert !pattern_matches([], [], cut.view_of())
+}
+
+test "a type is written back as it is in TypeScript" {
+    let texts: Vec<str> = ["a", "-", ""]
+    let holes: Vec<PatternHole> = [.Text, .Number]
+    assert describe_pattern(texts, holes) == "`a$${string}-$${number}`"
+}

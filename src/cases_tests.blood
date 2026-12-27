@@ -61,11 +61,7 @@ test "a duplicate key counts with its last value" {
 test "types that are not supported are refused" {
     provide { std.sys.MemFs } {
         expect("type T = string extends 'a' ? 1 : 2", "1", "1: a conditional type is not supported")
-        expect("\ntype T = { [K in 'a']: 1 }", "1", "2: a mapped type is not supported")
-        expect("type T = `a$${string}`", "\"ab\"", "1: a template literal type is not supported")
         expect("const x = 1\ntype T = typeof x", "1", "2: typeof is not supported")
-        expect("type T = keyof { a: 1 }", "\"a\"", "1: keyof and unique symbol are not supported")
-        expect("interface A { a: 1 }\ntype T = A['a']", "1", "2: an indexed access type is not supported")
         expect("interface T { f(): void }", "{}", "1: a function type is not supported")
         expect("interface T { f: () => void }", "{}", "1: a function type is not supported")
         expect("interface T { d: Date }", "{}", "1: 'Date' is not declared here, and is not a supported global type")
