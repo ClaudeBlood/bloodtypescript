@@ -562,6 +562,11 @@ fn check_node_impl(
             let syn = fail_mismatch(model, c, mut p, opts, silent, mut errors, exp, kind, start_off)
             return step_from_syn(syn)
         },
+        .Pattern { texts, holes } => {
+            return check_pattern(
+                model, texts.view_of(), holes.view_of(), c, mut p, opts, silent, mut errors, kind, start_off,
+            )
+        },
         _ => {
             return check_container(
                 model, id, mut c, mut p, opts, depth, type_depth, silent, suppress_top_strict, mut errors, kind,

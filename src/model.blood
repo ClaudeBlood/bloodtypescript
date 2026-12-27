@@ -36,6 +36,8 @@ pub enum TypeNode {
     /// `tag` is a field that has a different text literal in every member, if there is one.
     Union { members: Vec<TypeId>, tag: Option<str> },
     Intersection { members: Vec<TypeId> },
+    /// A template literal type: a text, a gap, a text, and so on. There is one text more than gaps.
+    Pattern { texts: Vec<str>, holes: Vec<PatternHole> },
 }
 
 /// The chosen type and everything it reaches.
