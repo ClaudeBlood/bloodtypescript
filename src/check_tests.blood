@@ -1,0 +1,97 @@
+namespace bloodtype
+
+fn single_model(move node: TypeNode) -> Model {
+    let nodes: Vec<TypeNode> = Vec.new<TypeNode>()
+    nodes.push(move node)
+    Model { nodes: move nodes, root: TypeId { at: 0u32 } }
+}
+
+fn default_opts() -> CheckOptions {
+    CheckOptions {}
+}
+
+test "scalar any accepts everything valid and rejects broken json" {
+    let m = single_model(TypeNode.Any)
+    assert check_str(m, "null", default_opts()).is_empty()
+    assert check_str(m, "true", default_opts()).is_empty()
+    assert check_str(m, "42", default_opts()).is_empty()
+    assert check_str(m, "\"hi\"", default_opts()).is_empty()
+    assert check_str(m, "[1,{\"a\":true}]", default_opts()).is_empty()
+    assert !check_str(m, "{bad}", default_opts()).is_empty()
+    assert !check_str(m, "1 2", default_opts()).is_empty()
+}
+
+test "scalar never rejects every json value" {
+    let m = single_model(TypeNode.Never)
+    assert !check_str(m, "null", default_opts()).is_empty()
+    assert !check_str(m, "false", default_opts()).is_empty()
+    assert !check_str(m, "0", default_opts()).is_empty()
+    assert !check_str(m, "\"\"", default_opts()).is_empty()
+    assert !check_str(m, "[]", default_opts()).is_empty()
+    assert !check_str(m, "{}", default_opts()).is_empty()
+}
+
+test "scalar null bool number text" {
+    let mn = single_model(TypeNode.Null)
+    assert check_str(mn, "null", default_opts()).is_empty()
+    assert !check_str(mn, "false", default_opts()).is_empty()
+
+    let mb = single_model(TypeNode.Bool)
+    assert check_str(mb, "true", default_opts()).is_empty()
+    assert check_str(mb, "false", default_opts()).is_empty()
+    assert !check_str(mb, "1", default_opts()).is_empty()
+
+    let mnum = single_model(TypeNode.Number)
+    assert check_str(mnum, "0", default_opts()).is_empty()
+    assert check_str(mnum, "-3.14e2", default_opts()).is_empty()
+    assert check_str(mnum, "9007199254740993", default_opts()).is_empty()
+    assert !check_str(mnum, "\"42\"", default_opts()).is_empty()
+    assert !check_str(mnum, "1e309", default_opts()).is_empty()
+    assert !check_str(mnum, "-1e309", default_opts()).is_empty()
+
+    let mt = single_model(TypeNode.Text)
+    assert check_str(mt, "\"hello\"", default_opts()).is_empty()
+    assert check_str(mt, "\"line1\\n\\u0061\"", default_opts()).is_empty()
+    assert !check_str(mt, "123", default_opts()).is_empty()
+}
+
+test "scalar nonprimitive and nonnull" {
+    let mnp = single_model(TypeNode.NonPrimitive)
+    assert check_str(mnp, "{}", default_opts()).is_empty()
+    assert check_str(mnp, "[1]", default_opts()).is_empty()
+    assert !check_str(mnp, "1", default_opts()).is_empty()
+    assert !check_str(mnp, "null", default_opts()).is_empty()
+    assert !check_str(mnp, "\"a\"", default_opts()).is_empty()
+    assert !check_str(mnp, "true", default_opts()).is_empty()
+
+    let mnn = single_model(TypeNode.NonNull)
+    assert check_str(mnn, "1", default_opts()).is_empty()
+    assert check_str(mnn, "\"a\"", default_opts()).is_empty()
+    assert check_str(mnn, "false", default_opts()).is_empty()
+    assert check_str(mnn, "[]", default_opts()).is_empty()
+    assert check_str(mnn, "{}", default_opts()).is_empty()
+    assert !check_str(mnn, "null", default_opts()).is_empty()
+}
+
+test "scalar literals bool number text" {
+    let mbt = single_model(TypeNode.BoolLiteral { value: true })
+    assert check_str(mbt, "true", default_opts()).is_empty()
+    assert !check_str(mbt, "false", default_opts()).is_empty()
+
+    let mnl = single_model(TypeNode.NumberLiteral { value: 1.0 })
+    assert check_str(mnl, "1", default_opts()).is_empty()
+    assert check_str(mnl, "1.0", default_opts()).is_empty()
+    assert check_str(mnl, "1e0", default_opts()).is_empty()
+    assert !check_str(mnl, "2", default_opts()).is_empty()
+    assert !check_str(mnl, "\"1\"", default_opts()).is_empty()
+
+    let mtl = single_model(TypeNode.TextLiteral { value: "ab" })
+    assert check_str(mtl, "\"ab\"", default_opts()).is_empty()
+    assert check_str(mtl, "\"\\u0061b\"", default_opts()).is_empty()
+    assert !check_str(mtl, "\"ac\"", default_opts()).is_empty()
+    assert !check_str(mtl, "1", default_opts()).is_empty()
+
+    let mbs = single_model(TypeNode.TextLiteral { value: "a\\b" })
+    assert check_str(mbs, "\"a\\\\b\"", default_opts()).is_empty()
+    assert !check_str(mbs, "\"a\\b\"", default_opts()).is_empty()
+}
