@@ -62,7 +62,7 @@ bloodtype agrees on all of them, except where it differs on purpose because this
 
 **Refused, with the file and line:** conditional, mapped and template literal types, `keyof`, `typeof`, indexed access, classes, functions, `Date` and other global types, and types from packages. Nothing is ever treated as `any` because it was not understood.
 
-Data nested more than 100 levels deep is an error. A file is read into memory whole.
+Data nested more than 100 levels deep is an error. JSON Lines are read in blocks of 64 MB, so a file can be larger than your memory. A `.json` file is read whole.
 
 ## Build
 
