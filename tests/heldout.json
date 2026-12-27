@@ -1,0 +1,307 @@
+[
+ {
+  "name": "h nested opt",
+  "types": "interface A{b?:{c?:number[]}}\ntype T=A[]",
+  "json": "[{\"b\":{\"c\":[1]}},{\"b\":{}},{}]",
+  "match": true
+ },
+ {
+  "name": "h nested opt bad",
+  "types": "interface A{b?:{c?:number[]}}\ntype T=A[]",
+  "json": "[{\"b\":{\"c\":[null]}}]",
+  "match": false,
+  "why": "TS2322: Type '[{ b: { c: [null]; }; }]' is not assignable to type 'T'."
+ },
+ {
+  "name": "h override",
+  "types": "interface A{x:string|number} interface T extends A{x:number}",
+  "json": "{\"x\":\"s\"}",
+  "match": false,
+  "why": "TS2322: Type '{ x: \"s\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "h two parents",
+  "types": "interface A{a:1} interface B{b:2} interface T extends A,B{}",
+  "json": "{\"a\":1}",
+  "match": false,
+  "why": "TS2741: Property 'b' is missing in type '{ a: 1; }' but required in type 'T'."
+ },
+ {
+  "name": "h generic extends",
+  "types": "interface A<X>{x:X} interface T extends A<string>{y:1}",
+  "json": "{\"x\":1,\"y\":1}",
+  "match": false,
+  "why": "TS2322: Type '{ x: 1; y: 1; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "h default param uses param",
+  "types": "type P<A,B=A[]>={a:A;b:B}\ntype T=P<number>",
+  "json": "{\"a\":1,\"b\":[1]}",
+  "match": true
+ },
+ {
+  "name": "h union arr elem",
+  "types": "type T=(string|number)[]",
+  "json": "[\"a\",1,null]",
+  "match": false,
+  "why": "TS2322: Type '[\"a\", 1, null]' is not assignable to type 'T'."
+ },
+ {
+  "name": "h readonly arr",
+  "types": "type T=readonly string[]",
+  "json": "[\"a\"]",
+  "match": true
+ },
+ {
+  "name": "h ReadonlyArray",
+  "types": "type T=ReadonlyArray<{a:1}>",
+  "json": "[{\"a\":2}]",
+  "match": false,
+  "why": "TS2322: Type '[{ a: 2; }]' is not assignable to type 'T'."
+ },
+ {
+  "name": "h partial record",
+  "types": "type T=Partial<Record<\"a\"|\"b\",number>>",
+  "json": "{\"b\":2}",
+  "match": true
+ },
+ {
+  "name": "h required pick",
+  "types": "type T=Required<Pick<{a?:1;b?:2},\"a\">>",
+  "json": "{\"b\":2}",
+  "match": false,
+  "why": "TS2741: Property 'a' is missing in type '{ b: 2; }' but required in type 'Required<Pick<{ a?: 1 | undefined; b?: 2 | undefined; }, \"a\">>'."
+ },
+ {
+  "name": "h omit two",
+  "types": "type T=Omit<{a:1;b:2;c:3},\"a\"|\"b\">",
+  "json": "{\"c\":3}",
+  "match": true
+ },
+ {
+  "name": "h const enum",
+  "types": "const enum E{A=3,B}\ntype T=E",
+  "json": "4",
+  "match": true
+ },
+ {
+  "name": "h enum member",
+  "types": "enum E{A=\"x\",B=\"y\"}\ntype T={k:E.B}|null",
+  "json": "null",
+  "match": true
+ },
+ {
+  "name": "h neg literal",
+  "types": "type T=-1|0",
+  "json": "-1",
+  "match": true
+ },
+ {
+  "name": "h neg literal bad",
+  "types": "type T=-1|0",
+  "json": "1",
+  "match": false,
+  "why": "TS2322: Type '1' is not assignable to type 'T'."
+ },
+ {
+  "name": "h inter prim",
+  "types": "type T=string&{b:1}",
+  "json": "\"a\"",
+  "match": false,
+  "why": "TS2322: Type 'string' is not assignable to type 'T'."
+ },
+ {
+  "name": "h inter opt",
+  "types": "type T={a?:number}&{a:number}",
+  "json": "{}",
+  "match": false,
+  "why": "TS2322: Type '{}' is not assignable to type 'T'."
+ },
+ {
+  "name": "h inter narrowing",
+  "types": "type T={a:string|number}&{a:number|null}",
+  "json": "{\"a\":\"s\"}",
+  "match": false,
+  "why": "TS2322: Type '{ a: \"s\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "h inter union",
+  "types": "type T=({k:1}|{k:2})&{z:string}",
+  "json": "{\"k\":2,\"z\":\"\"}",
+  "match": true
+ },
+ {
+  "name": "h inter union bad",
+  "types": "type T=({k:1}|{k:2})&{z:string}",
+  "json": "{\"k\":3,\"z\":\"\"}",
+  "match": false,
+  "why": "TS2322: Type '{ k: 3; z: \"\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "h num tag",
+  "types": "type T={t:1;a:string}|{t:2;b:string}",
+  "json": "{\"t\":2,\"b\":\"q\"}",
+  "match": true
+ },
+ {
+  "name": "h num tag bad",
+  "types": "type T={t:1;a:string}|{t:2;b:string}",
+  "json": "{\"t\":2,\"a\":\"q\"}",
+  "match": false,
+  "why": "TS2322: Type '{ t: 2; a: \"q\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "h shared tag",
+  "types": "type T={k:\"a\";x:1}|{k:\"a\";x:2}|{k:\"b\"}",
+  "json": "{\"k\":\"a\",\"x\":2}",
+  "match": true
+ },
+ {
+  "name": "h bool tag",
+  "types": "type T={ok:true;v:number}|{ok:false;e:string}",
+  "json": "{\"ok\":false,\"v\":1}",
+  "match": false,
+  "why": "TS2322: Type '{ ok: false; v: 1; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "h optional tag",
+  "types": "type T={k?:\"a\";x:1}|{k:\"b\";y:1}",
+  "json": "{\"x\":1}",
+  "match": true
+ },
+ {
+  "name": "h tuple in obj",
+  "types": "type T={p:[x:number,y?:number]}",
+  "json": "{\"p\":[1,\"2\"]}",
+  "match": false,
+  "why": "TS2322: Type '{ p: [1, \"2\"]; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "h tuple empty",
+  "types": "type T=[]",
+  "json": "[]",
+  "match": true
+ },
+ {
+  "name": "h tuple empty bad",
+  "types": "type T=[]",
+  "json": "[1]",
+  "match": false,
+  "why": "TS2322: Type '[1]' is not assignable to type '[]'."
+ },
+ {
+  "name": "h tuple undefined",
+  "types": "type T=[number|undefined]",
+  "json": "[]",
+  "match": false,
+  "why": "TS2322: Type '[]' is not assignable to type 'T'."
+ },
+ {
+  "name": "h tuple rest union",
+  "types": "type T=[1,...(2|3)[]]",
+  "json": "[1,3,2,1]",
+  "match": false,
+  "why": "TS2322: Type '[1, 3, 2, 1]' is not assignable to type 'T'."
+ },
+ {
+  "name": "h index and named",
+  "types": "interface T{[k:string]:number|string;a:number}",
+  "json": "{\"a\":\"s\"}",
+  "match": false,
+  "why": "TS2322: Type '{ a: \"s\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "h index any",
+  "types": "type T={[k:string]:unknown}",
+  "json": "{\"a\":null}",
+  "match": true
+ },
+ {
+  "name": "h index array",
+  "types": "type T={[k:string]:unknown}",
+  "json": "{\"a\":[[]]}",
+  "match": true
+ },
+ {
+  "name": "h string key",
+  "types": "interface T{\"a-b\":1;2:string}",
+  "json": "{\"a-b\":1,\"2\":\"x\"}",
+  "match": true
+ },
+ {
+  "name": "h unicode",
+  "types": "type T={\"é\":\"ü\"}",
+  "json": "{\"\\u00e9\":\"\\u00fc\"}",
+  "match": true
+ },
+ {
+  "name": "h empty obj",
+  "types": "interface T{}",
+  "json": "{\"a\":1}",
+  "match": true
+ },
+ {
+  "name": "h empty obj arr",
+  "types": "type T={}",
+  "json": "[]",
+  "match": true
+ },
+ {
+  "name": "h object null",
+  "types": "type T=object",
+  "json": "null",
+  "match": false,
+  "why": "TS2322: Type 'null' is not assignable to type 'object'."
+ },
+ {
+  "name": "h unknown null",
+  "types": "type T=unknown",
+  "json": "null",
+  "match": true
+ },
+ {
+  "name": "h void",
+  "types": "type T={a?:void}",
+  "json": "{\"a\":null}",
+  "match": false,
+  "why": "TS2322: Type '{ a: null; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "h paren",
+  "types": "type T=((string)|(null))[]",
+  "json": "[null,\"x\"]",
+  "match": true
+ },
+ {
+  "name": "h mutual",
+  "types": "interface A{b:B|null} interface B{a:A|null}\ntype T=A",
+  "json": "{\"b\":{\"a\":{\"b\":{\"a\":1}}}}",
+  "match": false,
+  "why": "TS2322: Type '{ b: { a: { b: { a: 1; }; }; }; }' is not assignable to type 'A'."
+ },
+ {
+  "name": "h generic union",
+  "types": "type R<X>={ok:true;v:X}|{ok:false;e:string}\ntype T=R<number>",
+  "json": "{\"ok\":true,\"v\":\"1\"}",
+  "match": false,
+  "why": "TS2322: Type '{ ok: true; v: \"1\"; }' is not assignable to type 'T'."
+ },
+ {
+  "name": "h local Record",
+  "types": "type Record={r:1}\ntype T=Record",
+  "json": "{\"r\":1}",
+  "match": true
+ },
+ {
+  "name": "h zero",
+  "types": "type T=0",
+  "json": "-0",
+  "match": true
+ },
+ {
+  "name": "h big",
+  "types": "type T=9007199254740993",
+  "json": "9007199254740992",
+  "match": true
+ }
+]

@@ -5,12 +5,13 @@ const MAX_DATA_BYTES: u64 = 0x0100_0000_0000
 const USAGE: str = """
 bloodtype: check JSON against the TypeScript types you already have
 
-  bloodtype check DATA --type NAME --from FILE.ts [--strict] [--max-errors N] [--format text|json]
+  bloodtype check DATA --type NAME --from FILE.ts [--strict] [--max-errors N] [--format text|json] [--single-thread]
 
 DATA is a .json file with one value, a .jsonl or .ndjson file with one value per line, or - for lines from standard input.
 
   --strict         refuse fields that the type does not name
   --max-errors N   print at most N errors (default 20); all values are still counted
+  --single-thread  use one core instead of all
   --format json    print one JSON object per error, then one with the totals
 
 Exit codes: 0 all values match, 1 some do not, 2 wrong usage or unreadable file, 3 the type uses something not supported.
@@ -22,6 +23,7 @@ struct Wish {
     type: str = "",
     from_file: str = "",
     strict: bool = false,
+    single: bool = false,
     as_json: bool = false,
     max_errors: u64 = 20,
 }
@@ -43,6 +45,7 @@ fn read_wish(args: [str]) -> Wish fails { BadUsage } {
         i += 1u64
         match word {
             "--strict" => w.strict = true,
+            "--single-thread" => w.single = true,
             "--type" | "--from" | "--max-errors" | "--format" => {
                 if i >= args.len() { fail BadUsage.Text { message: "${word} needs a value" } }
                 let value = args[i].clone()
@@ -177,7 +180,7 @@ pub fn run(args: [str], part_size: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio,
     if data.len() >= 3u64 && data[0] == 0xefu8 && data[1] == 0xbbu8 && data[2] == 0xbfu8 { data = data[3u64..data.len()] }
     let parts: Vec<Part> = []
     if w.data == "-" || w.data.ends_with(".jsonl") || w.data.ends_with(".ndjson") {
-        let spans = split_lines(data, part_size)
+        let spans = split_lines(data, if w.single { MAX_DATA_BYTES } else { part_size })
         parts = std.tasks.par_map_dynamic(spans.view_of(), 1u64, |s| check_lines(model, data[s.from..s.to], w))
     } else {
         let part = Part { lines: 1u64, values: 0u64, bad: 0u64, errors: 0u64, found: [] }
