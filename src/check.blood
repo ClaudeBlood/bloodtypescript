@@ -1,0 +1,629 @@
+namespace bloodtype
+
+/// Options controlling JSON validation against a TypeScript `Model`.
+@derive(Copy)
+pub struct CheckOptions {
+    /// Reject object fields not declared in the type (and not covered by an index signature).
+    pub strict: bool = false,
+    /// Stop recording errors once this many have been collected (0 means unlimited).
+    pub max_errors: u64 = 0,
+    /// Maximum container nesting depth allowed in checked data.
+    pub max_depth: u64 = 512,
+}
+
+/// One validation error with JavaScript-style path, message, and byte offset in the JSON input.
+@derive(std.Eq, std.Show)
+pub struct CheckError {
+    pub path: str,
+    pub message: str,
+    pub offset: u64,
+}
+
+/// Path segment stored without heap allocation while descending a value.
+enum PathSeg {
+    Field { node: u32, field: u32 },
+    Index { at: u64 },
+    KeySpan { lo: u64, hi: u64 },
+}
+
+/// Reusable scratch state for zero-allocation checking of matching values.
+pub struct Checker {
+    priv path: Vec<PathSeg>,
+    priv key_buf: std.bytes.Bytes,
+    priv bitset_words: Vec<u64>,
+    priv str_scratch: std.bytes.Bytes,
+    priv matched_objs: Vec<u32>,
+}
+
+pub fn Checker.new() -> Checker {
+    Checker {
+        path: Vec.new<PathSeg>(),
+        key_buf: std.bytes.Bytes.new(),
+        bitset_words: Vec.new<u64>(),
+        str_scratch: std.bytes.Bytes.new(),
+        matched_objs: Vec.new<u32>(),
+    }
+}
+
+/// Maximum type-node recursion depth (guards against cyclic Union/Intersection nodes).
+const MAX_TYPE_DEPTH: u64 = 512
+/// Maximum characters shown for a value preview in error messages.
+const MAX_PREVIEW_CHARS: u64 = 40
+
+/// Checks whether a raw unquoted JSON string/key matches `want`, comparing raw bytes first
+/// and unescaping only when a backslash is present. Zero heap allocations.
+@inline(always)
+fn raw_matches_str(raw: [u8], want: str) -> bool {
+    let wb: [u8] = want
+    if raw.len() == wb.len() {
+        let has_bs: bool = false
+        let i: u64 = 0u64
+        while i < raw.len() {
+            if raw[i] == '\\' {
+                has_bs = true
+                break
+            }
+            if raw[i] != wb[i] {
+                return false
+            }
+            i += 1u64
+        }
+        if !has_bs {
+            return true
+        }
+    }
+    std.json.key_eq(raw, want)
+}
+
+/// Returns true if `s` is a valid simple JS identifier for dot-path formatting.
+fn is_js_ident(s: [u8]) -> bool {
+    if s.len() == 0u64 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s[i]
+        let ok_alpha: bool = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b == '$'
+        let ok_digit: bool = i > 0u64 && b >= '0' && b <= '9'
+        if !ok_alpha && !ok_digit {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Appends a quoted/escaped string preview (up to `max_chars` Unicode scalars, control chars escaped).
+fn push_escaped_preview(mut out: std.bytes.Bytes, raw: [u8], max_chars: u64) {
+    let i: u64 = 0u64
+    let shown: u64 = 0u64
+    while i < raw.len() {
+        if shown >= max_chars {
+            out.push_str("...")
+            return
+        }
+        let b: u8 = raw[i]
+        if b < 0x20u8 || b == 0x7fu8 {
+            if b == 0x0au8 {
+                out.push_str("\\n")
+            } else if b == 0x0du8 {
+                out.push_str("\\r")
+            } else if b == 0x09u8 {
+                out.push_str("\\t")
+            } else {
+                out.push_str("\\u00")
+                out.push_hex(b.to_u64(), 2u64, .Lower)
+            }
+            i += 1u64
+            shown += 1u64
+        } else if b < 0x80u8 {
+            out.push_byte(b)
+            i += 1u64
+            shown += 1u64
+        } else {
+            let dec = try { std.bytes.decode_utf8_at(raw, i)? } catch { _ => {
+                out.push_str("\\x")
+                out.push_hex(b.to_u64(), 2u64, .Lower)
+                i += 1u64
+                shown += 1u64
+                continue
+            } }
+            let next_i: u64 = i + dec.len
+            if next_i <= raw.len() {
+                out.push_bytes(raw[i..next_i])
+            }
+            i = next_i
+            shown += 1u64
+        }
+    }
+}
+
+/// Formats the current path stack into a JavaScript-style path string.
+fn format_path(model: Model, c: Checker) -> str {
+    if c.path.len() == 0u64 {
+        return ""
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0u64
+    while i < c.path.len() {
+        let seg = c.path[i]
+        match seg {
+            .Index { at } => {
+                out.push_byte('[')
+                out.push_u64(at)
+                out.push_byte(']')
+            },
+            .Field { node, field } => {
+                let name: str = field_name_at(model, node, field)
+                let nb: [u8] = name
+                push_path_key(mut out, nb, i == 0u64)
+            },
+            .KeySpan { lo, hi } => {
+                if lo <= hi && hi <= c.key_buf.len() {
+                    let raw: [u8] = c.key_buf.view_range(lo, hi)
+                    let unesc = try { std.json.key_str(raw)? } catch { _ => "" }
+                    let ub: [u8] = unesc
+                    push_path_key(mut out, ub, i == 0u64)
+                }
+            },
+        }
+        i += 1u64
+    }
+    out.into_str_lossy()
+}
+
+fn push_path_key(mut out: std.bytes.Bytes, key: [u8], is_first: bool) {
+    if is_js_ident(key) {
+        if !is_first {
+            out.push_byte('.')
+        }
+        out.push_bytes(key)
+    } else {
+        out.push_str("[\"")
+        let i: u64 = 0u64
+        while i < key.len() {
+            let b: u8 = key[i]
+            if b == '"' {
+                out.push_str("\\\"")
+            } else if b == '\\' {
+                out.push_str("\\\\")
+            } else if b == 0x0au8 {
+                out.push_str("\\n")
+            } else if b == 0x0du8 {
+                out.push_str("\\r")
+            } else if b == 0x09u8 {
+                out.push_str("\\t")
+            } else if b < 0x20u8 || b == 0x7fu8 {
+                out.push_str("\\u00")
+                out.push_hex(b.to_u64(), 2u64, .Lower)
+            } else {
+                out.push_byte(b)
+            }
+            i += 1u64
+        }
+        out.push_str("\"]")
+    }
+}
+
+fn field_name_at(model: Model, node: u32, field: u32) -> str {
+    let ni: u64 = node.to_u64()
+    if ni >= model.nodes.len() {
+        return ""
+    }
+    match model.nodes[ni] {
+        .Object { fields, .. } => {
+            let fi: u64 = field.to_u64()
+            if fi < fields.len() {
+                return fields[fi].name.clone()
+            }
+            ""
+        },
+        _ => "",
+    }
+}
+
+fn kind_label(k: std.json.Kind) -> str {
+    match k {
+        .Null => "null",
+        .Bool => "boolean",
+        .Number => "number",
+        .Str => "string",
+        .Array => "array",
+        .Object => "object",
+    }
+}
+
+fn push_err(
+    model: Model,
+    c: Checker,
+    opts: CheckOptions,
+    silent: bool,
+    mut errors: Vec<CheckError>,
+    offset: u64,
+    message: str,
+) {
+    if silent {
+        return
+    }
+    if opts.max_errors > 0u64 && errors.len() >= opts.max_errors {
+        return
+    }
+    errors.push(CheckError {
+        path: format_path(model, c),
+        message: message.clone(),
+        offset: offset,
+    })
+}
+
+fn push_bad(
+    model: Model,
+    c: Checker,
+    opts: CheckOptions,
+    silent: bool,
+    mut errors: Vec<CheckError>,
+    bad: std.json.Bad,
+) {
+    push_err(model, c, opts, silent, mut errors, bad.at, "invalid JSON: ${bad.format()}")
+}
+
+/// Consumes one JSON value that failed to match `expected` and emits a formatted error.
+/// Returns `true` if a JSON syntax error occurred while consuming the value.
+fn fail_mismatch(
+    model: Model,
+    c: Checker,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    silent: bool,
+    mut errors: Vec<CheckError>,
+    expected: str,
+    got_kind: std.json.Kind,
+    start_off: u64,
+) -> bool {
+    if silent {
+        let skipped = try { p.skip_value()? } catch { _ => return true }
+        return false
+    }
+    let raw = try { p.read_raw()? } catch { b => {
+        push_bad(model, c, opts, silent, mut errors, b)
+        return true
+    } }
+    if opts.max_errors > 0u64 && errors.len() >= opts.max_errors {
+        return false
+    }
+    let msg: std.bytes.Bytes = std.bytes.Bytes.new()
+    msg.push_str("expected ")
+    msg.push_str(expected)
+    msg.push_str(", got ")
+    if got_kind is .Null {
+        msg.push_str("null")
+    } else {
+        msg.push_str(kind_label(got_kind))
+        msg.push_byte(' ')
+        push_escaped_preview(mut msg, raw, MAX_PREVIEW_CHARS)
+    }
+    errors.push(CheckError {
+        path: format_path(model, c),
+        message: msg.into_str_lossy(),
+        offset: start_off,
+    })
+    false
+}
+
+/// Result code of checking one node: 0 = matched, 1 = type mismatch, 2 = JSON syntax error.
+const STEP_OK: u8 = 0u8
+const STEP_MISMATCH: u8 = 1u8
+const STEP_SYNTAX: u8 = 2u8
+
+fn step_from_syn(syn: bool) -> u8 {
+    if syn { STEP_SYNTAX } else { STEP_MISMATCH }
+}
+
+fn report_number_overflow(
+    model: Model,
+    c: Checker,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    silent: bool,
+    mut errors: Vec<CheckError>,
+    start_off: u64,
+) -> u8 {
+    let raw = try { p.read_raw()? } catch { b2 => {
+        push_bad(model, c, opts, silent, mut errors, b2)
+        return STEP_SYNTAX
+    } }
+    if !silent && (opts.max_errors == 0u64 || errors.len() < opts.max_errors) {
+        let msg: std.bytes.Bytes = std.bytes.Bytes.new()
+        msg.push_str("number out of f64 range: ")
+        push_escaped_preview(mut msg, raw, MAX_PREVIEW_CHARS)
+        errors.push(CheckError {
+            path: format_path(model, c),
+            message: msg.into_str_lossy(),
+            offset: start_off,
+        })
+    }
+    STEP_MISMATCH
+}
+
+/// Checks a JSON number against `Number` or `NumberLiteral`.
+/// Rejects numbers beyond finite f64 range.
+fn check_number(
+    model: Model,
+    c: Checker,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    silent: bool,
+    mut errors: Vec<CheckError>,
+    want_lit: Option<f64>,
+) -> u8 {
+    let start_off: u64 = p.offset()
+    let val = try { p.read_f64()? } catch { _ => {
+        return report_number_overflow(model, c, mut p, opts, silent, mut errors, start_off)
+    } }
+    if !std.f64.is_finite(val) {
+        push_err(model, c, opts, silent, mut errors, start_off, "number out of f64 range")
+        return STEP_MISMATCH
+    }
+    match want_lit {
+        .None => STEP_OK,
+        .Some(want) => {
+            if val == want {
+                return STEP_OK
+            }
+            push_err(model, c, opts, silent, mut errors, start_off, "expected ${want}, got number ${val}")
+            STEP_MISMATCH
+        },
+    }
+}
+
+fn check_node_impl(
+    model: Model,
+    id: TypeId,
+    mut c: Checker,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    depth: u64,
+    type_depth: u64,
+    silent: bool,
+    suppress_top_strict: bool,
+    mut errors: Vec<CheckError>,
+) -> u8 {
+    if type_depth >= MAX_TYPE_DEPTH {
+        push_err(model, c, opts, silent, mut errors, p.offset(), "maximum type recursion depth exceeded")
+        let _ = try { p.skip_value()? } catch { b => {
+            push_bad(model, c, opts, silent, mut errors, b)
+            return STEP_SYNTAX
+        } }
+        return STEP_MISMATCH
+    }
+    let idx: u64 = id.at.to_u64()
+    if idx >= model.nodes.len() {
+        push_err(model, c, opts, silent, mut errors, p.offset(), "invalid type id ${id.at}")
+        let _ = try { p.skip_value()? } catch { b => {
+            push_bad(model, c, opts, silent, mut errors, b)
+            return STEP_SYNTAX
+        } }
+        return STEP_MISMATCH
+    }
+    let kind = try { p.peek_kind()? } catch { b => {
+        push_bad(model, c, opts, silent, mut errors, b)
+        return STEP_SYNTAX
+    } }
+    let start_off: u64 = p.offset()
+    match model.nodes[idx] {
+        .Any => {
+            let _ = try { p.skip_value()? } catch { b => {
+                push_bad(model, c, opts, silent, mut errors, b)
+                return STEP_SYNTAX
+            } }
+            return STEP_OK
+        },
+        .Never => {
+            let syn = fail_mismatch(model, c, mut p, opts, silent, mut errors, "never", kind, start_off)
+            return step_from_syn(syn)
+        },
+        .Null => {
+            if kind is .Null {
+                let _ = try { p.read_null()? } catch { b => {
+                    push_bad(model, c, opts, silent, mut errors, b)
+                    return STEP_SYNTAX
+                } }
+                return STEP_OK
+            }
+            let syn = fail_mismatch(model, c, mut p, opts, silent, mut errors, "null", kind, start_off)
+            return step_from_syn(syn)
+        },
+        .Bool => {
+            if kind is .Bool {
+                let _ = try { p.read_bool()? } catch { b => {
+                    push_bad(model, c, opts, silent, mut errors, b)
+                    return STEP_SYNTAX
+                } }
+                return STEP_OK
+            }
+            let syn = fail_mismatch(model, c, mut p, opts, silent, mut errors, "boolean", kind, start_off)
+            return step_from_syn(syn)
+        },
+        .Number => {
+            if kind is .Number {
+                return check_number(model, c, mut p, opts, silent, mut errors, .None)
+            }
+            let syn = fail_mismatch(model, c, mut p, opts, silent, mut errors, "number", kind, start_off)
+            return step_from_syn(syn)
+        },
+        .Text => {
+            if kind is .Str {
+                let _ = try { p.skip_value()? } catch { b => {
+                    push_bad(model, c, opts, silent, mut errors, b)
+                    return STEP_SYNTAX
+                } }
+                return STEP_OK
+            }
+            let syn = fail_mismatch(model, c, mut p, opts, silent, mut errors, "string", kind, start_off)
+            return step_from_syn(syn)
+        },
+        .NonPrimitive => {
+            if (kind is .Object) || (kind is .Array) {
+                let _ = try { p.skip_value()? } catch { b => {
+                    push_bad(model, c, opts, silent, mut errors, b)
+                    return STEP_SYNTAX
+                } }
+                return STEP_OK
+            }
+            let syn = fail_mismatch(model, c, mut p, opts, silent, mut errors, "object", kind, start_off)
+            return step_from_syn(syn)
+        },
+        .NonNull => {
+            if kind is .Null {
+                let syn = fail_mismatch(model, c, mut p, opts, silent, mut errors, "non-null value", kind, start_off)
+                return step_from_syn(syn)
+            }
+            let _ = try { p.skip_value()? } catch { b => {
+                push_bad(model, c, opts, silent, mut errors, b)
+                return STEP_SYNTAX
+            } }
+            return STEP_OK
+        },
+        .BoolLiteral { value } => {
+            let want: bool = value
+            if kind is .Bool {
+                let got = try { p.read_bool()? } catch { b => {
+                    push_bad(model, c, opts, silent, mut errors, b)
+                    return STEP_SYNTAX
+                } }
+                if got == want {
+                    return STEP_OK
+                }
+                push_err(model, c, opts, silent, mut errors, start_off, "expected ${want}, got ${got}")
+                return STEP_MISMATCH
+            }
+            let exp: str = if want { "true" } else { "false" }
+            let syn = fail_mismatch(model, c, mut p, opts, silent, mut errors, exp, kind, start_off)
+            if syn { return STEP_SYNTAX }
+            return STEP_MISMATCH
+        },
+        .NumberLiteral { value } => {
+            let want: f64 = value
+            if kind is .Number {
+                return check_number(model, c, mut p, opts, silent, mut errors, .Some(want))
+            }
+            let exp: str = "${want}"
+            let syn = fail_mismatch(model, c, mut p, opts, silent, mut errors, exp, kind, start_off)
+            return step_from_syn(syn)
+        },
+        .TextLiteral { value } => {
+            if kind is .Str {
+                let raw = try { p.read_str_raw()? } catch { b => {
+                    push_bad(model, c, opts, silent, mut errors, b)
+                    return STEP_SYNTAX
+                } }
+                if raw_matches_str(raw, value) {
+                    return STEP_OK
+                }
+                if !silent && (opts.max_errors == 0u64 || errors.len() < opts.max_errors) {
+                    let msg: std.bytes.Bytes = std.bytes.Bytes.new()
+                    msg.push_str("expected \"")
+                    let vb: [u8] = value
+                    push_escaped_preview(mut msg, vb, MAX_PREVIEW_CHARS)
+                    msg.push_str("\", got string \"")
+                    push_escaped_preview(mut msg, raw, MAX_PREVIEW_CHARS)
+                    msg.push_byte('"')
+                    errors.push(CheckError {
+                        path: format_path(model, c),
+                        message: msg.into_str_lossy(),
+                        offset: start_off,
+                    })
+                }
+                return STEP_MISMATCH
+            }
+            let want_msg: std.bytes.Bytes = std.bytes.Bytes.new()
+            want_msg.push_byte('"')
+            let vb: [u8] = value
+            push_escaped_preview(mut want_msg, vb, MAX_PREVIEW_CHARS)
+            want_msg.push_byte('"')
+            let exp: str = want_msg.into_str_lossy()
+            let syn = fail_mismatch(model, c, mut p, opts, silent, mut errors, exp, kind, start_off)
+            return step_from_syn(syn)
+        },
+        _ => {
+            push_err(model, c, opts, silent, mut errors, start_off, "unsupported node")
+            let _ = try { p.skip_value()? } catch { b => {
+                push_bad(model, c, opts, silent, mut errors, b)
+                return STEP_SYNTAX
+            } }
+            return STEP_MISMATCH
+        },
+    }
+}
+
+/// Checks one JSON value at `p`'s current position against `id` in `model`.
+pub fn Checker.check_node(
+    mut c: Checker,
+    model: Model,
+    id: TypeId,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    mut errors: Vec<CheckError>,
+) -> bool {
+    c.path.clear()
+    c.key_buf.clear()
+    c.bitset_words.clear()
+    c.matched_objs.clear()
+    let res = check_node_impl(model, id, mut c, mut p, opts, 0u64, 0u64, false, false, mut errors)
+    res == STEP_OK
+}
+
+/// Checks one JSON value at `p`'s current position against `model.root`.
+pub fn Checker.check_pull(
+    mut c: Checker,
+    model: Model,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    mut errors: Vec<CheckError>,
+) -> bool {
+    c.check_node(model, model.root, mut p, opts, mut errors)
+}
+
+/// Checks a complete JSON document in `bytes` against `model.root`, rejecting trailing bytes.
+pub fn Checker.check_bytes(
+    mut c: Checker,
+    model: Model,
+    bytes: [u8],
+    opts: CheckOptions,
+    mut errors: Vec<CheckError>,
+) -> bool {
+    let p: std.json.Pull = std.json.Pull.new(bytes)
+    let ok = c.check_pull(model, mut p, opts, mut errors)
+    if !p.at_end() {
+        // Only report trailing data if no syntax error already left the parser unconsumed.
+        if ok {
+            push_err(model, c, opts, false, mut errors, p.offset(), "trailing data after JSON value")
+            return false
+        }
+    }
+    ok
+}
+
+/// Convenience: checks `bytes` against `model.root` and returns collected errors.
+pub fn check_bytes(model: Model, bytes: [u8], opts: CheckOptions) -> Vec<CheckError> {
+    let c: Checker = Checker.new()
+    let errors: Vec<CheckError> = Vec.new<CheckError>()
+    let _ = c.check_bytes(model, bytes, opts, mut errors)
+    errors
+}
+
+/// Convenience: checks `text` against `model.root` and returns collected errors.
+pub fn check_str(model: Model, text: str, opts: CheckOptions) -> Vec<CheckError> {
+    let b: [u8] = text
+    check_bytes(model, b, opts)
+}
+
+/// Convenience: checks one JSON value from `p` against `model.root`.
+pub fn check_pull(
+    model: Model,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    mut errors: Vec<CheckError>,
+) -> bool {
+    let c: Checker = Checker.new()
+    c.check_pull(model, mut p, opts, mut errors)
+}
