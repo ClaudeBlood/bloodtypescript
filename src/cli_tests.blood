@@ -2,7 +2,7 @@ namespace bloodtype
 
 fn output(args: [str], part_size: u64) -> (u8, str, str) needs { std.sys.Fs, std.tasks.Tasks } {
     provide { std.sys.Stdio.Capture } {
-        let code = try { run(args, Sizes { block: 1000000u64, part: part_size })? } catch { _ => 99u8 }
+        let code = try { run(args, part_size)? } catch { _ => 99u8 }
         let out = try { std.sys.Stdio.Capture.stdout_text()? } catch { _ => "bad text" }
         let err = try { std.sys.Stdio.Capture.stderr_text()? } catch { _ => "bad text" }
         (code, out, err)

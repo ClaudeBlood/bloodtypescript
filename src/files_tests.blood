@@ -5,7 +5,7 @@ const WHOLE: Sizes = Sizes { block: 1000000, part: 1000000 }
 fn outcome(args: [str], sizes: Sizes, input: [u8]) -> (u8, str, str) needs { std.sys.Fs, std.tasks.Tasks } {
     provide { std.sys.Stdio.Capture } {
         std.sys.Stdio.Capture.feed(input)
-        let code = try { run(args, sizes)? } catch { _ => 99u8 }
+        let code = try { run_sized(args, sizes)? } catch { _ => 99u8 }
         let out = try { std.sys.Stdio.Capture.stdout_text()? } catch { _ => "bad text" }
         let err = try { std.sys.Stdio.Capture.stderr_text()? } catch { _ => "bad text" }
         (code, out, err)
@@ -49,6 +49,29 @@ test "line ends on every kind of block border" {
         assert same_for_all_blocks(
             b"{\"a\":1}\n{\"b\":\"0123456789012345678901234567890123456789012345678901234567890123456789\"}\n{\"a\":[]}\n",
         )?
+    }
+}
+
+test "the error limit runs out on every kind of block border" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.write("t.ts", b"interface T { a: number, b: string }".to_vec())?
+        std.sys.Fs.write("d.jsonl", b"{\"a\":\"x\"}\n{\"a\":1,\"b\":\"\"}\n{}\n\n{\"a\":\r\n[]\n{\"b\":2}\n{\"a\":1,\"b\":null}".to_vec())?
+        for format in ["text", "json"] {
+            for most in ["0", "1", "2", "3", "5", "20"] {
+                let args: Vec<str> = [
+                    "check", "d.jsonl", "d.jsonl", "--type", "T", "--from", "t.ts", "--format", format.clone(), "--max-errors", most.clone(),
+                ]
+                let (code, text, _) = outcome(args, WHOLE, b"")
+                assert code == 1
+                for block in 1u64..40u64 {
+                    for part in [1u64, 9u64, 1000u64] {
+                        let (c, o, _) = outcome(args, Sizes { block, part }, b"")
+                        assert c == 1
+                        assert o == text
+                    }
+                }
+            }
+        }
     }
 }
 

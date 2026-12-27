@@ -6,6 +6,9 @@ const MAX_DATA_BYTES: u64 = 0x0100_0000_0000
 const MAX_HELD_BYTES: u64 = 1048576
 const FOUND_BYTES: u64 = 96
 
+/// How much of a file with one value per line is read at a time.
+const BLOCK_BYTES: u64 = 67108864
+
 /// How much is read at a time, and how much one core checks at a time.
 @derive(Copy)
 struct Sizes { block: u64, part: u64 }
@@ -429,8 +432,12 @@ fn run_types(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.
     0
 }
 
-/// Runs the command. Lines are read in blocks and checked in parts, on all cores.
-pub fn run(args: [str], sizes: Sizes) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+/// Runs the command. Lines are checked in parts of about `part_size` bytes, on all cores.
+pub fn run(args: [str], part_size: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    run_sized(args, Sizes { block: BLOCK_BYTES, part: part_size })?
+}
+
+fn run_sized(args: [str], sizes: Sizes) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     if args.len() == 0u64 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
         std.sys.Stdio.write_out(USAGE)?
         return if args.len() == 0u64 { 2 } else { 0 }
@@ -456,5 +463,5 @@ pub fn run(args: [str], sizes: Sizes) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    provide { std.tasks.PoolTasks } { run(std.os.args(), Sizes { block: 67108864u64, part: 1048576u64 })? }
+    provide { std.tasks.PoolTasks } { run(std.os.args(), 1048576u64)? }
 }
