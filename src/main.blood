@@ -70,7 +70,15 @@ fn read_wish(args: [str]) -> Wish fails { BadUsage } {
     w
 }
 
-struct Totals { values: u64, bad: u64, errors: u64, shown: u64 }
+/// An error with its place, ready to print. `line` counts from the start of its part.
+struct Found { line: u64, column: u64, path: str, message: str }
+
+/// The result of one part of the data.
+struct Part { lines: u64, values: u64, bad: u64, errors: u64, found: Vec<Found> }
+
+/// The bytes of a part, which starts and ends at a line.
+@derive(Copy)
+struct Span { from: u64, to: u64 }
 
 /// Line and column, from 1, of a byte in a text that starts at `line`.
 fn place_of(text: [u8], offset: u64, line: u64) -> (u64, u64) {
@@ -86,33 +94,61 @@ fn place_of(text: [u8], offset: u64, line: u64) -> (u64, u64) {
     (l, end - from + 1u64)
 }
 
-fn check_text(
-    model: Model, mut c: Checker, text: [u8], line: u64, w: Wish, mut t: Totals, mut out: std.bytes.Bytes,
-) {
+fn check_text(model: Model, mut c: Checker, text: [u8], line: u64, w: Wish, mut part: Part) {
     let errors: Vec<CheckError> = []
     let ok = c.check_bytes(model, text, CheckOptions { strict: w.strict, max_errors: 10000u64 }, mut errors)
-    t.values += 1u64
+    part.values += 1u64
     if ok { return }
-    t.bad += 1u64
+    part.bad += 1u64
     if errors.is_empty() { errors.push(CheckError { path: "", message: "does not match", offset: 0u64 }) }
-    t.errors += errors.len()
+    part.errors += errors.len()
     for e in errors {
-        if t.shown >= w.max_errors { break }
-        t.shown += 1u64
+        if part.found.len() >= w.max_errors { break }
         let (at_line, column) = place_of(text, e.offset, line)
-        if w.as_json {
-            out.push_str(std.json.encode(ErrorLine {
-                file: w.data.clone(), line: at_line, column, path: e.path.clone(), message: e.message.clone(),
-            }))
-            out.push_byte('\n')
-        } else {
-            let path = if e.path == "" { "" } else { "${e.path}: " }
-            out.push_str("${w.data}:${at_line}:${column}: ${path}${e.message}\n")
-        }
+        part.found.push(Found { line: at_line, column, path: e.path.clone(), message: e.message.clone() })
     }
 }
 
-pub fn run(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn is_blank(text: [u8]) -> bool {
+    for b in text {
+        if b != 0x20u8 && b != 0x09u8 && b != 0x0du8 { return false }
+    }
+    true
+}
+
+/// Checks one value per line.
+fn check_lines(model: Model, data: [u8], w: Wish) -> Part {
+    let part = Part { lines: 0u64, values: 0u64, bad: 0u64, errors: 0u64, found: [] }
+    let c = Checker.new()
+    let from: u64 = 0
+    while from < data.len() {
+        let end = std.bytes.find_byte(data, from, data.len(), 0x0au8)
+        part.lines += 1u64
+        let text = data[from..end]
+        from = end + 1u64
+        if !is_blank(text) { check_text(model, mut c, text, part.lines, w, mut part) }
+    }
+    part
+}
+
+/// Cuts the data after line ends, into parts of about `size` bytes.
+fn split_lines(data: [u8], size: u64) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let from: u64 = 0
+    while from < data.len() {
+        let to = data.len()
+        if data.len() - from > size {
+            let end = std.bytes.find_byte(data, from + size, data.len(), 0x0au8)
+            if end < data.len() { to = end + 1u64 }
+        }
+        out.push(Span { from, to })
+        from = to
+    }
+    out
+}
+
+/// Runs the command. Lines are checked in parts of about `part_size` bytes, on all cores.
+pub fn run(args: [str], part_size: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     if args.len() == 0u64 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
         std.sys.Stdio.write_out(USAGE)?
         return if args.len() == 0u64 { 2 } else { 0 }
@@ -139,37 +175,46 @@ pub fn run(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sy
     } }
     let data: [u8] = whole.view_of()
     if data.len() >= 3u64 && data[0] == 0xefu8 && data[1] == 0xbbu8 && data[2] == 0xbfu8 { data = data[3u64..data.len()] }
-    let c = Checker.new()
-    let t = Totals { values: 0u64, bad: 0u64, errors: 0u64, shown: 0u64 }
-    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let parts: Vec<Part> = []
     if w.data == "-" || w.data.ends_with(".jsonl") || w.data.ends_with(".ndjson") {
-        let from: u64 = 0
-        let line: u64 = 0
-        while from < data.len() {
-            let end = std.bytes.find_byte(data, from, data.len(), 0x0au8)
-            line += 1u64
-            let text = data[from..end]
-            from = end + 1u64
-            let is_blank = true
-            for b in text {
-                if b != 0x20u8 && b != 0x09u8 && b != 0x0du8 {
-                    is_blank = false
-                    break
-                }
-            }
-            if is_blank { continue }
-            check_text(model, mut c, text, line, w, mut t, mut out)
-        }
+        let spans = split_lines(data, part_size)
+        parts = std.tasks.par_map_dynamic(spans.view_of(), 1u64, |s| check_lines(model, data[s.from..s.to], w))
     } else {
-        check_text(model, mut c, data, 1u64, w, mut t, mut out)
+        let part = Part { lines: 1u64, values: 0u64, bad: 0u64, errors: 0u64, found: [] }
+        let c = Checker.new()
+        check_text(model, mut c, data, 1u64, w, mut part)
+        parts.push(move part)
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let t = TotalLine { values: 0u64, bad: 0u64, errors: 0u64 }
+    let shown: u64 = 0
+    let lines: u64 = 0
+    for part in parts {
+        t.values += part.values
+        t.bad += part.bad
+        t.errors += part.errors
+        for e in part.found {
+            if shown >= w.max_errors { break }
+            shown += 1u64
+            if w.as_json {
+                out.push_str(std.json.encode(ErrorLine {
+                    file: w.data.clone(), line: lines + e.line, column: e.column, path: e.path.clone(), message: e.message.clone(),
+                }))
+                out.push_byte('\n')
+            } else {
+                let path = if e.path == "" { "" } else { "${e.path}: " }
+                out.push_str("${w.data}:${lines + e.line}:${e.column}: ${path}${e.message}\n")
+            }
+        }
+        lines += part.lines
     }
     if w.as_json {
-        out.push_str(std.json.encode(TotalLine { values: t.values, bad: t.bad, errors: t.errors }))
+        out.push_str(std.json.encode(t))
         out.push_byte('\n')
     } else if t.bad == 0u64 {
         out.push_str("${t.values} checked, all match ${w.type}\n")
     } else {
-        if t.shown < t.errors { out.push_str("... ${t.errors - t.shown} more errors\n") }
+        if shown < t.errors { out.push_str("... ${t.errors - shown} more errors\n") }
         out.push_str("${t.values} checked, ${t.bad} do not match ${w.type}\n")
     }
     let _ = std.sys.Stdio.write_out_or_broken_pipe(out.view_of())?
@@ -177,5 +222,5 @@ pub fn run(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sy
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    run(std.os.args())?
+    provide { std.tasks.PoolTasks } { run(std.os.args(), 1048576u64)? }
 }
