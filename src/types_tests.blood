@@ -58,3 +58,128 @@ test "parse_module strips BOM and reports syntax error line" {
     }
     assert got_line == 2u32
 }
+
+test "resolve relative paths: .ts, .d.ts, index.ts, .js, parent dir" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("proj/sub/dir")?
+        std.sys.Fs.write("proj/shared.d.ts", b"export type Shared = string".to_vec())?
+        std.sys.Fs.write("proj/sub/dir/index.ts", b"export interface DirType { x: number }".to_vec())?
+        std.sys.Fs.write("proj/sub/helper.ts", b"export type Helper = boolean".to_vec())?
+        std.sys.Fs.write(
+            "proj/sub/main.ts",
+            b"import type { Shared } from \"../shared\"\nimport { DirType } from \"./dir\"\nimport { Helper } from \"./helper.js\"\n".to_vec(),
+        )?
+        let g = ModuleGraph.new()
+        let entry = g.load_entry("proj/sub/main.ts")?
+        let t1 = g.resolve_entry_type(entry, "Shared")?
+        assert t1 is .Decl { name, .. } && name == "Shared"
+        let t2 = g.resolve_entry_type(entry, "DirType")?
+        assert t2 is .Decl { name, .. } && name == "DirType"
+        let t3 = g.resolve_entry_type(entry, "Helper")?
+        assert t3 is .Decl { name, .. } && name == "Helper"
+    }
+}
+
+test "resolve re-exports, star diamond, and default export" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("base.ts", b"export type Leaf = number\nexport default interface Def { a: string }".to_vec())?
+        std.sys.Fs.write("left.ts", b"export * from \"./base\"".to_vec())?
+        std.sys.Fs.write("right.ts", b"export * from \"./base\"".to_vec())?
+        std.sys.Fs.write(
+            "entry.ts",
+            b"export * from \"./left\"\nexport * from \"./right\"\nimport Def from \"./base\"\n".to_vec(),
+        )?
+        let g = ModuleGraph.new()
+        let entry = g.load_entry("entry.ts")?
+        let leaf = g.resolve_entry_type(entry, "Leaf")?
+        assert leaf is .Decl { name, .. } && name == "Leaf"
+        let def = g.resolve_entry_type(entry, "Def")?
+        assert def is .Decl { name, .. } && name == "Def"
+    }
+}
+
+test "resolve refuses missing file, not exported, package import, cycles, two exports" {
+    provide { std.sys.MemFs } {
+        // Missing file
+        std.sys.Fs.write("miss.ts", b"import { X } from \"./nope\"\n".to_vec())?
+        let g1 = ModuleGraph.new()
+        let e1 = g1.load_entry("miss.ts")?
+        let is_io = try {
+            let _ = g1.resolve_entry_type(e1, "X")?
+            false
+        } catch {
+            LoadError.Io { line, .. } => line == 1u32,
+            _ => false,
+        }
+        assert is_io
+
+        // Not exported
+        std.sys.Fs.write("priv.ts", b"type Secret = string\n".to_vec())?
+        std.sys.Fs.write("use_priv.ts", b"\nimport { Secret } from \"./priv\"\n".to_vec())?
+        let g2 = ModuleGraph.new()
+        let e2 = g2.load_entry("use_priv.ts")?
+        let not_exp_ok = try {
+            let _ = g2.resolve_entry_type(e2, "Secret")?
+            false
+        } catch {
+            LoadError.Unsupported { refusal } => refusal.message.contains("not exported") && refusal.line == 2u32,
+            _ => false,
+        }
+        assert not_exp_ok
+
+        // Package import
+        std.sys.Fs.write("pkg.ts", b"\n\nimport { Foo } from \"some-pkg\"\n".to_vec())?
+        let g3 = ModuleGraph.new()
+        let e3 = g3.load_entry("pkg.ts")?
+        let pkg_ok = try {
+            let _ = g3.resolve_entry_type(e3, "Foo")?
+            false
+        } catch {
+            LoadError.Unsupported { refusal } => refusal.message.contains("package import") && refusal.line == 3u32,
+            _ => false,
+        }
+        assert pkg_ok
+
+        // Re-export cycle
+        std.sys.Fs.write("cyc_a.ts", b"export { T } from \"./cyc_b\"\n".to_vec())?
+        std.sys.Fs.write("cyc_b.ts", b"export { T } from \"./cyc_a\"\n".to_vec())?
+        let g4 = ModuleGraph.new()
+        let e4 = g4.load_entry("cyc_a.ts")?
+        let cyc_ok = try {
+            let _ = g4.resolve_entry_type(e4, "T")?
+            false
+        } catch {
+            LoadError.Unsupported { refusal } => refusal.message.contains("cycle"),
+            _ => false,
+        }
+        assert cyc_ok
+
+        // Two exports of one name (explicit)
+        std.sys.Fs.write("x1.ts", b"export type Dup = string\n".to_vec())?
+        std.sys.Fs.write("x2.ts", b"export type Dup = number\n".to_vec())?
+        std.sys.Fs.write("two_exp.ts", b"export { Dup } from \"./x1\"\nexport { Dup } from \"./x2\"\n".to_vec())?
+        let g5 = ModuleGraph.new()
+        let e5 = g5.load_entry("two_exp.ts")?
+        let dup_ok = try {
+            let _ = g5.resolve_entry_type(e5, "Dup")?
+            false
+        } catch {
+            LoadError.Unsupported { refusal } => refusal.message.contains("two exports") && refusal.line == 2u32,
+            _ => false,
+        }
+        assert dup_ok
+
+        // Two exports of one name (star ambiguity)
+        std.sys.Fs.write("two_star.ts", b"export * from \"./x1\"\nexport * from \"./x2\"\n".to_vec())?
+        let g6 = ModuleGraph.new()
+        let e6 = g6.load_entry("two_star.ts")?
+        let star_dup_ok = try {
+            let _ = g6.resolve_entry_type(e6, "Dup")?
+            false
+        } catch {
+            LoadError.Unsupported { refusal } => refusal.message.contains("two exports") && refusal.line == 2u32,
+            _ => false,
+        }
+        assert star_dup_ok
+    }
+}

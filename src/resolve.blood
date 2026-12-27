@@ -360,3 +360,425 @@ priv fn index_module_decls(mut m: ParsedModule) {
         }
     }
 }
+
+/// Target of resolving a type name across modules.
+pub enum ResolvedTarget {
+    /// A local declaration in `mod_id` under `name`.
+    Decl { mod_id: u32, name: str },
+    /// A module namespace (`import * as ns` or `export * as ns`).
+    Namespace { mod_id: u32 },
+    /// A default-exported node in `mod_id` without a local binding name.
+    DefaultNode { mod_id: u32, node: lava.NodeId },
+}
+
+pub fn same_target(a: ResolvedTarget, b: ResolvedTarget) -> bool {
+    match a {
+        .Decl { mod_id: m1, name: n1 } => b is .Decl { mod_id: m2, name: n2 } && m1 == m2 && n1 == n2,
+        .Namespace { mod_id: m1 } => b is .Namespace { mod_id: m2 } && m1 == m2,
+        .DefaultNode { mod_id: m1, node: n1 } => b is .DefaultNode { mod_id: m2, node: n2 } && m1 == m2 && n1 == n2,
+    }
+}
+
+/// Loaded modules indexed by normalized path.
+pub struct ModuleGraph {
+    pub modules: Vec<ParsedModule>,
+    pub by_path: Map<str, u32>,
+}
+
+pub fn ModuleGraph.new() -> ModuleGraph {
+    ModuleGraph { modules: [], by_path: Map.new() }
+}
+
+pub fn ModuleGraph.add_in_memory(mut g: ModuleGraph, path: str, move source: Vec<u8>) -> u32 fails { Refusal } {
+    let norm = std.path.normalize(path)
+    if g.by_path.get_cloned(norm) is .Some(existing) { return existing }
+    let id = g.modules.len().to_u32()
+    let m = parse_module(id, norm, move source)?
+    g.by_path.insert(norm.clone(), id)
+    g.modules.push(move m)
+    id
+}
+
+pub fn ModuleGraph.load_entry(mut g: ModuleGraph, path: str) -> u32 needs { std.sys.Fs } fails { LoadError } {
+    let norm = std.path.normalize(path)
+    if g.by_path.get_cloned(norm) is .Some(existing) { return existing }
+    let raw = try {
+        read_type_file(norm)?
+    } catch {
+        err => fail LoadError.Io {
+            message: "cannot read '${norm}': ${err.kind.message()}",
+            file: norm.clone(),
+            line: 1u32,
+            column: 1u32,
+        },
+    }
+    let id = g.modules.len().to_u32()
+    let m = try {
+        parse_module(id, norm, move raw)?
+    } catch {
+        refusal => fail LoadError.Unsupported { refusal },
+    }
+    g.by_path.insert(norm.clone(), id)
+    g.modules.push(move m)
+    id
+}
+
+/// Returns true iff `spec` is a relative module specifier (`./...`, `../...`, `.`, or `..`).
+pub fn is_relative_specifier(spec: str) -> bool {
+    spec == "." || spec == ".." || spec.starts_with("./") || spec.starts_with("../")
+}
+
+/// Generates candidate TypeScript file paths for a relative import specifier from `from_file`.
+pub fn candidate_paths(from_file: str, spec: str) -> Vec<str> {
+    let flavor = std.path.host_flavor()
+    let dir = try { std.path.parent_in(flavor, from_file)? } catch { _ => "." }
+    let parent = if dir.len() == 0 { "." } else { dir }
+    let base = std.path.normalize(std.path.join_in(flavor, parent, spec))
+    let out: Vec<str> = []
+    if base.ends_with(".js") {
+        let stem = try { base.strip_suffix(".js")? } catch { _ => base.clone() }
+        out.push("${stem}.ts")
+        out.push("${stem}.tsx")
+        out.push("${stem}.d.ts")
+    } else if base.ends_with(".mjs") {
+        let stem = try { base.strip_suffix(".mjs")? } catch { _ => base.clone() }
+        out.push("${stem}.mts")
+        out.push("${stem}.d.mts")
+    } else if base.ends_with(".cjs") {
+        let stem = try { base.strip_suffix(".cjs")? } catch { _ => base.clone() }
+        out.push("${stem}.cts")
+        out.push("${stem}.d.cts")
+    } else if base.ends_with(".ts") || base.ends_with(".tsx") || base.ends_with(".mts") || base.ends_with(".cts") {
+        out.push(move base)
+    } else {
+        out.push("${base}.ts")
+        out.push("${base}.tsx")
+        out.push("${base}.d.ts")
+        out.push("${base}/index.ts")
+        out.push("${base}/index.tsx")
+        out.push("${base}/index.d.ts")
+    }
+    out
+}
+
+/// Resolves and loads a relative module imported from `from_mod`.
+pub fn ModuleGraph.resolve_module(
+    mut g: ModuleGraph,
+    from_mod: u32,
+    spec_node: lava.NodeId,
+    spec: str,
+) -> u32 needs { std.sys.Fs } fails { LoadError } {
+    if !is_relative_specifier(spec) {
+        let r = g.modules[from_mod.to_u64()].refusal(spec_node, "package import '${spec}' is not supported")
+        fail LoadError.Unsupported { refusal: move r }
+    }
+    let from_path = g.modules[from_mod.to_u64()].path.clone()
+    let candidates = candidate_paths(from_path, spec)
+    for cand in candidates {
+        if g.by_path.get_cloned(cand) is .Some(existing) { return existing }
+    }
+    let (line, column) = g.modules[from_mod.to_u64()].loc(g.modules[from_mod.to_u64()].node(spec_node).start)
+    for cand in candidates {
+        let norm = std.path.normalize(cand)
+        if g.by_path.get_cloned(norm) is .Some(existing) { return existing }
+        let read_res = try {
+            Option.Some(read_type_file(norm)?)
+        } catch {
+            err => match err.kind {
+                .NotFound | .NotDir | .IsDir => Option<Vec<u8>>.None,
+                other => fail LoadError.Io {
+                    message: "cannot read '${norm}': ${other.message()}",
+                    file: from_path.clone(),
+                    line,
+                    column,
+                },
+            },
+        }
+        if read_res is .Some(raw) {
+            let id = g.modules.len().to_u32()
+            let m = try {
+                parse_module(id, norm, move raw)?
+            } catch {
+                refusal => fail LoadError.Unsupported { refusal },
+            }
+            g.by_path.insert(norm.clone(), id)
+            g.modules.push(move m)
+            return id
+        }
+    }
+    fail LoadError.Io {
+        message: "cannot find imported file '${spec}'",
+        file: from_path,
+        line,
+        column,
+    }
+}
+
+priv fn export_entry_matches(m: ParsedModule, entry: lava.ExportEntry, export_name: str) -> bool {
+    match entry.name {
+        .Default => export_name == "default",
+        .Name { id } => m.text(id) == export_name,
+        .Star => false,
+    }
+}
+
+priv fn is_merged_interface_export(m: ParsedModule, entry: lava.ExportEntry) -> bool {
+    if !(m.node(entry.statement).data is .ExportDeclaration { .. }) { return false }
+    let .Local { name: .Some(local_id) } = entry.from else { return false }
+    let local_name = m.text(local_id)
+    if m.dup_decls.contains(local_name) { return false }
+    if m.decls.get_view(local_name) is .Some(d) {
+        d is .Interfaces { .. }
+    } else {
+        false
+    }
+}
+
+/// Checks that `mod_id` does not have two conflicting explicit exports of `export_name`.
+priv fn check_dup_explicit_exports(
+    g: ModuleGraph,
+    mod_id: u32,
+    export_name: str,
+) -> Vec<lava.ExportEntry> fails { LoadError } {
+    let m_idx = mod_id.to_u64()
+    let matched: Vec<lava.ExportEntry> = []
+    let exp_len = g.modules[m_idx].module_record.exports.len()
+    for i in 0..exp_len {
+        let entry = g.modules[m_idx].module_record.exports[i]
+        if export_entry_matches(g.modules[m_idx], entry, export_name) {
+            matched.push(entry)
+        }
+    }
+    if matched.len() >= 2 {
+        let all_same_iface = true
+        for entry in matched {
+            if !is_merged_interface_export(g.modules[m_idx], entry) {
+                all_same_iface = false
+            }
+        }
+        if !all_same_iface {
+            let r = g.modules[m_idx].refusal(matched[1].statement, "two exports of '${export_name}'")
+            fail LoadError.Unsupported { refusal: move r }
+        }
+    }
+    matched
+}
+
+/// Resolves an exported name from `mod_id`, returning `.None` only if the name is not exported there.
+pub fn ModuleGraph.try_resolve_export(
+    mut g: ModuleGraph,
+    mod_id: u32,
+    export_name: str,
+    site_mod: u32,
+    site_node: lava.NodeId,
+    mut visited: Vec<str>,
+) -> Option<ResolvedTarget> needs { std.sys.Fs } fails { LoadError } {
+    let key = "${mod_id}:${export_name}"
+    if visited.contains(key) {
+        let r = g.modules[site_mod.to_u64()].refusal(site_node, "import cycle while resolving '${export_name}'")
+        fail LoadError.Unsupported { refusal: move r }
+    }
+    if visited.len() >= 256 {
+        let r = g.modules[site_mod.to_u64()].refusal(site_node, "import chain too deep while resolving '${export_name}'")
+        fail LoadError.Unsupported { refusal: move r }
+    }
+    visited.push(move key)
+    let matched = check_dup_explicit_exports(g, mod_id, export_name)?
+    if matched.len() > 0 {
+        let entry = matched[0]
+        let res = resolve_export_entry(mut g, mod_id, entry, export_name, mut visited)?
+        let _ = visited.try_pop()
+        return .Some(move res)
+    }
+    if export_name == "default" {
+        let _ = visited.try_pop()
+        return .None
+    }
+    // Search all `export * from "..."` statements to detect ambiguous re-exports.
+    let stars: Vec<lava.ExportEntry> = []
+    let exp_len = g.modules[mod_id.to_u64()].module_record.exports.len()
+    for i in 0..exp_len {
+        let entry = g.modules[mod_id.to_u64()].module_record.exports[i]
+        if entry.name is .Star { stars.push(entry) }
+    }
+    let found: Option<ResolvedTarget> = .None
+    for star in stars {
+        let .Module { specifier, .. } = star.from else { continue }
+        let spec_text = g.modules[mod_id.to_u64()].text(specifier)
+        let next_mod = g.resolve_module(mod_id, specifier, spec_text)?
+        let next_key = "${next_mod}:${export_name}"
+        if visited.contains(next_key) { continue }
+        if g.try_resolve_export(next_mod, export_name, mod_id, star.statement, mut visited)? is .Some(target) {
+            if found is .Some(prev) {
+                if !same_target(prev, target) {
+                    let _ = visited.try_pop()
+                    let r = g.modules[mod_id.to_u64()].refusal(star.statement, "two exports of '${export_name}'")
+                    fail LoadError.Unsupported { refusal: move r }
+                }
+            } else {
+                found = .Some(move target)
+            }
+        }
+    }
+    let _ = visited.try_pop()
+    found
+}
+
+priv fn resolve_export_entry(
+    mut g: ModuleGraph,
+    mod_id: u32,
+    entry: lava.ExportEntry,
+    export_name: str,
+    mut visited: Vec<str>,
+) -> ResolvedTarget needs { std.sys.Fs } fails { LoadError } {
+    let m_idx = mod_id.to_u64()
+    match entry.from {
+        .Local { name: .Some(local_id) } => {
+            let local_name = g.modules[m_idx].text(local_id)
+            if g.modules[m_idx].dup_decls.get_cloned(local_name) is .Some(dup_node) {
+                let r = g.modules[m_idx].refusal(dup_node, "duplicate declaration '${local_name}'")
+                fail LoadError.Unsupported { refusal: move r }
+            }
+            if g.modules[m_idx].decls.contains(local_name) {
+                return .Decl { mod_id, name: move local_name }
+            }
+            let r = g.modules[m_idx].refusal(entry.statement, "'${local_name}' is exported but not declared")
+            fail LoadError.Unsupported { refusal: move r }
+        },
+        .Local { name: .None } => {
+            if g.modules[m_idx].node(entry.statement).data is .ExportDefault { value } {
+                let bare = unwrap_decl(g.modules[m_idx], value)
+                match g.modules[m_idx].node(bare).data {
+                    .Reference { .. } => {
+                        let ref_name = g.modules[m_idx].text(bare)
+                        if g.resolve_in_scope_visited(mod_id, ref_name, bare, mut visited)? is .Some(t) {
+                            return t
+                        }
+                        let r = g.modules[m_idx].refusal(bare, "unknown default export '${ref_name}'")
+                        fail LoadError.Unsupported { refusal: move r }
+                    },
+                    .Interface { name, .. } => {
+                        let iface_name = g.modules[m_idx].text(name)
+                        return .Decl { mod_id, name: move iface_name }
+                    },
+                    _ => return .DefaultNode { mod_id, node: bare },
+                }
+            }
+            let r = g.modules[m_idx].refusal(entry.statement, "unsupported export '${export_name}'")
+            fail LoadError.Unsupported { refusal: move r }
+        },
+        .Module { specifier, name: imp_name } => {
+            let spec_text = g.modules[m_idx].text(specifier)
+            let next_mod = g.resolve_module(mod_id, specifier, spec_text)?
+            match imp_name {
+                .Namespace => .Namespace { mod_id: next_mod },
+                .Default => g.resolve_export(next_mod, "default", mod_id, entry.statement, mut visited)?,
+                .Name { id } => {
+                    let imported = g.modules[m_idx].text(id)
+                    g.resolve_export(next_mod, imported, mod_id, entry.statement, mut visited)?
+                },
+                .Source => {
+                    let r = g.modules[m_idx].refusal(entry.statement, "import source is not supported")
+                    fail LoadError.Unsupported { refusal: move r }
+                },
+            }
+        },
+    }
+}
+
+/// Resolves an exported name from `mod_id`, failing if not exported.
+pub fn ModuleGraph.resolve_export(
+    mut g: ModuleGraph,
+    mod_id: u32,
+    export_name: str,
+    site_mod: u32,
+    site_node: lava.NodeId,
+    mut visited: Vec<str>,
+) -> ResolvedTarget needs { std.sys.Fs } fails { LoadError } {
+    if g.try_resolve_export(mod_id, export_name, site_mod, site_node, mut visited)? is .Some(t) {
+        return t
+    }
+    let target_path = g.modules[mod_id.to_u64()].path.clone()
+    let r = g.modules[site_mod.to_u64()].refusal(site_node, "'${export_name}' is not exported from '${target_path}'")
+    fail LoadError.Unsupported { refusal: move r }
+}
+
+/// Resolves a type name in the top-level scope of `mod_id` (local declarations and imports).
+pub fn ModuleGraph.resolve_in_scope(
+    mut g: ModuleGraph,
+    mod_id: u32,
+    name: str,
+    site_node: lava.NodeId,
+) -> Option<ResolvedTarget> needs { std.sys.Fs } fails { LoadError } {
+    let visited: Vec<str> = []
+    g.resolve_in_scope_visited(mod_id, name, site_node, mut visited)?
+}
+
+priv fn ModuleGraph.resolve_in_scope_visited(
+    mut g: ModuleGraph,
+    mod_id: u32,
+    name: str,
+    site_node: lava.NodeId,
+    mut visited: Vec<str>,
+) -> Option<ResolvedTarget> needs { std.sys.Fs } fails { LoadError } {
+    let m_idx = mod_id.to_u64()
+    if g.modules[m_idx].dup_decls.get_cloned(name) is .Some(dup_node) {
+        let r = g.modules[m_idx].refusal(dup_node, "duplicate declaration '${name}'")
+        fail LoadError.Unsupported { refusal: move r }
+    }
+    if g.modules[m_idx].decls.contains(name) {
+        return .Some(.Decl { mod_id, name: name.clone() })
+    }
+    let matched_imp: Option<lava.ImportEntry> = .None
+    let imp_len = g.modules[m_idx].module_record.imports.len()
+    for i in 0..imp_len {
+        let entry = g.modules[m_idx].module_record.imports[i]
+        if g.modules[m_idx].text(entry.local) == name {
+            if matched_imp is .Some(_) {
+                let r = g.modules[m_idx].refusal(entry.statement, "duplicate import '${name}'")
+                fail LoadError.Unsupported { refusal: move r }
+            }
+            matched_imp = .Some(entry)
+        }
+    }
+    let .Some(imp) = matched_imp else { return .None }
+    let spec_text = g.modules[m_idx].text(imp.specifier)
+    let target_mod = g.resolve_module(mod_id, imp.specifier, spec_text)?
+    match imp.name {
+        .Namespace => .Some(.Namespace { mod_id: target_mod }),
+        .Default => .Some(g.resolve_export(target_mod, "default", mod_id, imp.statement, mut visited)?),
+        .Name { id } => {
+            let imported = g.modules[m_idx].text(id)
+            .Some(g.resolve_export(target_mod, imported, mod_id, imp.statement, mut visited)?)
+        },
+        .Source => {
+            let r = g.modules[m_idx].refusal(imp.statement, "import source is not supported")
+            fail LoadError.Unsupported { refusal: move r }
+        },
+    }
+}
+
+/// Resolves the requested root `--type` name in the entry module (local, imported, or re-exported).
+pub fn ModuleGraph.resolve_entry_type(
+    mut g: ModuleGraph,
+    entry_mod: u32,
+    type_name: str,
+) -> ResolvedTarget needs { std.sys.Fs } fails { LoadError } {
+    let _ = check_dup_explicit_exports(g, entry_mod, type_name)?
+    let root_node: lava.NodeId = if g.modules[entry_mod.to_u64()].nodes.len() > 0 {
+        std.arena.Ordinal.of(g.modules[entry_mod.to_u64()].nodes.len() - 1)
+    } else {
+        std.arena.Ordinal.of(0)
+    }
+    if g.resolve_in_scope(entry_mod, type_name, root_node)? is .Some(t) {
+        return t
+    }
+    let visited: Vec<str> = []
+    if g.try_resolve_export(entry_mod, type_name, entry_mod, root_node, mut visited)? is .Some(t) {
+        return t
+    }
+    let path = g.modules[entry_mod.to_u64()].path.clone()
+    fail LoadError.Unsupported {
+        refusal: Refusal { message: "type '${type_name}' not found in '${path}'", file: move path, line: 1u32, column: 1u32 },
+    }
+}
