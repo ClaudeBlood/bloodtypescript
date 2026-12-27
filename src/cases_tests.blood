@@ -1,0 +1,133 @@
+namespace bloodtype
+
+fn verdict(types: str, json: str, strict: bool) -> str needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.write("t.ts", std.bytes.of_str(types))? } catch { _ => return "cannot write" }
+    let model = try { load_model("t.ts", "T")? } catch { e => match e {
+        .Io { message, .. } => return "io: ${message}",
+        .Unsupported { refusal } => return "${refusal.line}: ${refusal.message}",
+    } }
+    let errors = check_str(model, json, CheckOptions { strict })
+    if errors.is_empty() { return "ok" }
+    let out: Vec<str> = []
+    for e in errors { out.push("${e.path}: ${e.message}") }
+    let all: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..out.len() {
+        if i > 0u64 { all.push_str("; ") }
+        all.push_str(out[i])
+    }
+    all.into_str_lossy()
+}
+
+fn expect(types: str, json: str, want: str) needs { std.sys.Fs } { expect_as(types, json, want, false) }
+
+fn expect_as(types: str, json: str, want: str, strict: bool) needs { std.sys.Fs } {
+    let got = verdict(types, json, strict)
+    if got != want { dbg("${types} | ${json} | got ${got} | want ${want}") }
+    assert got == want
+}
+
+test "messages and paths" {
+    provide { std.sys.MemFs } {
+        expect("interface T { a: { zip: string }[] }", "{\"a\":[{\"zip\":\"1\"},{\"zip\":10001}]}", "a[1].zip: expected string, got number 10001")
+        expect("interface T { a: string; b: number }", "{\"a\":\"x\"}", "b: missing")
+        expect("interface T { 'odd key': number }", "{\"odd key\":null}", "[\"odd key\"]: expected number, got null")
+        expect("type T = { k: 'a'; x: number } | { k: 'b'; y: string }", "{\"k\":\"b\",\"y\":1}", "y: expected string, got number 1")
+        expect("type T = { k: 'a' } | { k: 'b' }", "{\"k\":\"c\"}", "k: expected \"a\" | \"b\"")
+        expect("type T = { v: { x: 1 } | { y: 2 } }", "{\"v\":{}}", "v: matches none of 2 types")
+        expect("type T = { v: 'a' | null }", "{\"v\":\"b\"}", "v: expected \"a\" | null, got string \"b\"")
+        expect("type T = { v: { x: string } | null }", "{\"v\":{\"x\":1}}", "v.x: expected string, got number 1")
+    }
+}
+
+test "unknown fields with --strict" {
+    provide { std.sys.MemFs } {
+        expect_as("interface T { a: number }", "{\"a\":1,\"z\":2}", "z: unknown field", true)
+        expect_as("type T = { a: number } & ({ b: 1 } | { c: 1 })", "{\"a\":1,\"b\":1}", "ok", true)
+        expect_as("type T = { a: number } & ({ b: 1 } | { c: 1 })", "{\"a\":1,\"b\":1,\"q\":1}", "q: unknown field", true)
+        expect_as("type T = { a: { x: 1 } } & { a: { y: 1 } }", "{\"a\":{\"x\":1,\"y\":1}}", "ok", true)
+        expect_as("interface T { a: number; [k: string]: number }", "{\"a\":1,\"z\":2}", "ok", true)
+    }
+}
+
+test "a duplicate key counts with its last value" {
+    provide { std.sys.MemFs } {
+        expect("interface T { a: { b: number } }", "{\"a\":{\"b\":\"x\"},\"\\u0061\":{\"b\":1}}", "ok")
+        expect("interface T { a: number }", "{\"a\":1,\"a\":\"x\"}", "a: expected number, got string \"x\"")
+        expect("type T = Record<string, number>", "{\"q\":\"x\",\"q\":2}", "ok")
+        expect("type T = Record<string, number>", "{\"q\":\"x\",\"r\":2}", "q: expected number, got string \"x\"")
+    }
+}
+
+test "types that are not supported are refused" {
+    provide { std.sys.MemFs } {
+        expect("type T = string extends 'a' ? 1 : 2", "1", "1: a conditional type is not supported")
+        expect("\ntype T = { [K in 'a']: 1 }", "1", "2: a mapped type is not supported")
+        expect("type T = `a$${string}`", "\"ab\"", "1: a template literal type is not supported")
+        expect("const x = 1\ntype T = typeof x", "1", "2: typeof is not supported")
+        expect("type T = keyof { a: 1 }", "\"a\"", "1: keyof and unique symbol are not supported")
+        expect("interface A { a: 1 }\ntype T = A['a']", "1", "2: an indexed access type is not supported")
+        expect("interface T { f(): void }", "{}", "1: a function type is not supported")
+        expect("interface T { f: () => void }", "{}", "1: a function type is not supported")
+        expect("interface T { d: Date }", "{}", "1: 'Date' is not declared here, and is not a supported global type")
+        expect("class A { a = 1 }\ntype T = A", "{}", "1: 'A' is a class, which is not supported as a type")
+        expect("import { A } from 'zod'\ntype T = A", "{}", "1: package import 'zod' is not supported")
+        expect("enum E { A = 'x'.length }\ntype T = E", "1", "1: a computed enum value is not supported")
+        expect("interface T { [k: number]: string }", "{}", "1: an index signature that is not [key: string] is not supported")
+        expect("type T = 5n", "5", "1: a bigint literal is not supported")
+        expect("type Unused = keyof 1\ntype T = 1", "1", "ok")
+    }
+}
+
+test "types that never end are refused, and recursive ones are not" {
+    provide { std.sys.MemFs } {
+        expect("type T = T", "1", "1: this type needs itself to be worked out")
+        expect("interface T extends T { a: 1 }", "{}", "1: this type needs itself to be worked out")
+        let growing = verdict("type F<X> = { a: F<X[]> }\ntype T = F<1>", "{}", false)
+        assert growing.contains("too deep or never ends") || growing.contains("expands to more")
+        expect("type Tree<X> = { v: X; kids: Tree<X>[] }\ntype T = Tree<number>", "{\"v\":1,\"kids\":[{\"v\":\"2\",\"kids\":[]}]}", "kids[0].v: expected number, got string \"2\"")
+        expect("type J = string | number | boolean | null | J[] | { [k: string]: J }\ntype T = J", "{\"a\":[1,{\"b\":null}]}", "ok")
+        expect("interface A { b?: B } interface B { a?: A }\ntype T = A", "{\"b\":{\"a\":{\"b\":1}}}", "b.a.b: expected object, got number 1")
+    }
+}
+
+test "deep and broken data gives errors and no traps" {
+    provide { std.sys.MemFs } {
+        for text in ["", " ", "{", "{\"a\"", "{\"a\":", "{\"a\":1", "{\"a\":1,", "[", "[1", "[1,", "nul", "\"", "\"\\", "\"\\u12", "1e", "-", "{\"a\":1}}", "{\"a\":01}", "{a:1}", "\u{feff}1"] {
+            for types in ["interface T { a: number }", "type T = number[]", "type T = {a:1}|{b:2}", "type T = {k:'a'}|{k:'b'}", "type T = {a:1}&({b:2}|{c:3})", "type T = [1, 2?]", "type T = any", "type T = string"] {
+                assert verdict(types, text, false) != "ok"
+                assert verdict(types, text, true) != "ok"
+            }
+        }
+        let deep: std.bytes.Bytes = std.bytes.Bytes.new()
+        for _ in 0u64..100000u64 { deep.push_str("{\"a\":") }
+        let text = deep.into_str_lossy()
+        for types in ["type T = { a?: T }", "type T = { a?: T, x?: 1 } | { a?: T, y?: 1 }", "type T = { a?: T } & ({ b?: 1 } | { c?: 1 })", "type T = any"] {
+            assert verdict(types, text, false) != "ok"
+        }
+    }
+}
+
+test "many alternatives at every level stay fast" {
+    provide { std.sys.MemFs } {
+        let text: std.bytes.Bytes = std.bytes.Bytes.new()
+        for _ in 0u64..90u64 { text.push_str("{\"a\":") }
+        text.push_byte('1')
+        for _ in 0u64..90u64 { text.push_byte('}') }
+        let json = text.into_str_lossy()
+        assert verdict("type T = { a: T; x?: 1 } | { a: T; y?: 1 } | { a: T; z?: 1 }", json, false) == ": matches none of 3 types"
+        assert verdict("type T = 1 | { a: T; x?: 1 } | { a: T; y?: 1 } | { a: T; z?: 1 }", json, false) == "ok"
+        assert verdict("type T = 1 | ({ a: T } & ({ x?: 1 } | { y?: 1 }))", json, true) == "ok"
+    }
+}
+
+test "imports" {
+    provide { std.sys.MemFs } {
+        let _ = std.sys.Fs.write("user.ts", b"export interface User { id: number } export default interface D { d: 1 } export enum Role { A = 'a' }".to_vec())?
+        let _ = std.sys.Fs.write("all.ts", b"export * from './user'; export type { User as Person } from './user.js'".to_vec())?
+        expect("import type { User } from './user'\ntype T = User", "{\"id\":\"1\"}", "id: expected number, got string \"1\"")
+        expect("import { Person } from './all'\ntype T = Person[]", "[{\"id\":1}]", "ok")
+        expect("import D from './user'\ntype T = D", "{\"d\":2}", "d: expected 1, got number 2")
+        expect("import * as u from './user'\ntype T = { r: u.Role }", "{\"r\":\"b\"}", "r: expected \"a\", got string \"b\"")
+        expect("import { Nope } from './user'\ntype T = Nope", "1", "1: 'Nope' is not exported from 'user.ts'")
+    }
+}

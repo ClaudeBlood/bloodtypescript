@@ -1,0 +1,766 @@
+namespace bloodtype
+
+/// The most types one check may use. Types that grow without end stop here.
+const MAX_TYPES: u64 = 10000
+const MAX_LOWER_DEPTH: u64 = 400
+
+/// Turns the syntax trees of the type files into a `Model`.
+struct Lowering {
+    graph: ModuleGraph,
+    nodes: Vec<TypeNode>,
+    /// Finished and started types by a key: kind, declaration and arguments.
+    known: Map<str, TypeId>,
+    depth: u64,
+}
+
+/// Where a type is written: the file, and the type parameters in scope.
+struct Place {
+    file: u32,
+    params: Map<str, TypeId>,
+}
+
+fn refuse(l: Lowering, file: u32, at: lava.NodeId, message: str) fails { LoadError } {
+    fail LoadError.Unsupported { refusal: l.graph.modules[file.to_u64()].refusal(at, message) }
+}
+
+fn Lowering.add(mut l: Lowering, move node: TypeNode, file: u32, at: lava.NodeId) -> TypeId fails { LoadError } {
+    if l.nodes.len() >= MAX_TYPES { refuse(l, file, at, "this type expands to more than ${MAX_TYPES} types")? }
+    let id = TypeId { at: l.nodes.len().to_u32() }
+    l.nodes.push(move node)
+    id
+}
+
+/// One shared node for each simple type.
+fn Lowering.share(
+    mut l: Lowering, key: str, move node: TypeNode, file: u32, at: lava.NodeId,
+) -> TypeId fails { LoadError } {
+    if l.known.get_cloned(key) is .Some(id) { return id }
+    let id = l.add(move node, file, at)?
+    l.known.insert(key.clone(), id)
+    id
+}
+
+/// Follows types that only stand for another type. `.None` if the type is not finished yet, or stands for itself.
+fn Lowering.plain(l: Lowering, id: TypeId) -> Option<TypeId> {
+    let cur = id
+    for _ in 0u64..64u64 {
+        match l.nodes[cur.at.to_u64()] {
+            .Union { members, .. } => {
+                if members.len() == 0u64 { return .None }
+                if members.len() > 1u64 { return .Some(cur) }
+                cur = members[0]
+            },
+            _ => return .Some(cur),
+        }
+    }
+    .None
+}
+
+fn Lowering.plain_or_refuse(l: Lowering, id: TypeId, file: u32, at: lava.NodeId) -> TypeId fails { LoadError } {
+    if l.plain(id) is .Some(found) { return found }
+    refuse(l, file, at, "this type needs itself to be worked out")?
+    id
+}
+
+/// The name of a construct that is not supported.
+fn construct_name(data: lava.Node.Data) -> str {
+    match data {
+        .ConditionalType { .. } => "a conditional type",
+        .MappedType { .. } => "a mapped type",
+        .Template { .. } => "a template literal type",
+        .TypeQuery { .. } => "typeof",
+        .InferType { .. } => "infer",
+        .IndexedType { .. } => "an indexed access type",
+        .FunctionType { .. } | .MethodSignature { .. } | .CallSignature { .. } => "a function type",
+        .ImportType { .. } => "an import() type",
+        .TypePredicate { .. } => "a type predicate",
+        .This => "the this type",
+        .BigInt => "a bigint literal",
+        _ => "this kind of type",
+    }
+}
+
+fn Lowering.type_of(
+    mut l: Lowering, node: lava.NodeId, place: Place,
+) -> TypeId needs { std.sys.Fs } fails { LoadError } {
+    if l.depth >= MAX_LOWER_DEPTH { refuse(l, place.file, node, "this type is nested too deep or never ends")? }
+    l.depth += 1u64
+    let id = l.type_of_inner(node, place)?
+    l.depth -= 1u64
+    id
+}
+
+fn Lowering.type_of_inner(
+    mut l: Lowering, node: lava.NodeId, place: Place,
+) -> TypeId needs { std.sys.Fs } fails { LoadError } {
+    let file = place.file
+    let f = file.to_u64()
+    let data = l.graph.modules[f].node(node).data
+    match data {
+        .KeywordType { .. } => {
+            let word = l.graph.modules[f].text(node)
+            let made: TypeNode = match word {
+                "any" | "unknown" => TypeNode.Any,
+                "never" | "undefined" | "void" | "symbol" | "bigint" => TypeNode.Never,
+                "null" => TypeNode.Null,
+                "boolean" => TypeNode.Bool,
+                "number" => TypeNode.Number,
+                "string" => TypeNode.Text,
+                "object" => TypeNode.NonPrimitive,
+                _ => {
+                    refuse(l, file, node, "'${word}' is not supported")?
+                    TypeNode.Never
+                },
+            }
+            l.share("word ${word}", move made, file, node)?
+        },
+        .Null => l.share("word null", .Null, file, node)?,
+        .True => l.share("true", .BoolLiteral { value: true }, file, node)?,
+        .False => l.share("false", .BoolLiteral { value: false }, file, node)?,
+        .Number { value } => {
+            let v = value.to_f64()
+            l.share("number ${std.f64.to_bits(v)}", .NumberLiteral { value: v }, file, node)?
+        },
+        .Unary { argument, .. } => {
+            let inner = l.graph.modules[f].node(argument).data
+            if inner is .Number { value } {
+                if l.graph.modules[f].text(node).starts_with("-") {
+                    // -0 and 0 are the same number.
+                    let v = 0.0f64 - value.to_f64()
+                    return l.share("number ${std.f64.to_bits(v)}", .NumberLiteral { value: v }, file, node)?
+                }
+            }
+            refuse(l, file, node, "this kind of literal is not supported")?
+            TypeId { at: 0u32 }
+        },
+        .String { .. } => {
+            let text = l.graph.modules[f].text(node)
+            l.share("text ${text}", .TextLiteral { value: text.clone() }, file, node)?
+        },
+        .ParenthesizedType { type } => l.type_of(type, place)?,
+        .Modified { item, .. } => l.type_of(item, place)?,
+        .ArrayType { element } => {
+            let e = l.type_of(element, place)?
+            l.share("array ${e.at}", .Array { element: e }, file, node)?
+        },
+        .TypeOperator { type, .. } => {
+            if !l.graph.modules[f].text(node).starts_with("readonly") {
+                refuse(l, file, node, "keyof and unique symbol are not supported")?
+            }
+            l.type_of(type, place)?
+        },
+        .TupleType { elements } => l.tuple_of(node, elements, place)?,
+        .UnionType { types } => {
+            let list = ids_of(l.graph.modules[f], types)
+            let members: Vec<TypeId> = []
+            for t in list { members.push(l.type_of(t, place)?) }
+            l.union_of(move members, file, node)?
+        },
+        .IntersectionType { types } => {
+            let list = ids_of(l.graph.modules[f], types)
+            let members: Vec<TypeId> = []
+            for t in list { members.push(l.type_of(t, place)?) }
+            l.intersect(members, file, node)?
+        },
+        .TypeLiteral { members } => {
+            let list = ids_of(l.graph.modules[f], members)
+            if list.len() == 0u64 { return l.share("non-null", .NonNull, file, node)? }
+            let fields: Vec<FieldType> = []
+            let rest = l.members_of(list, place, mut fields)?
+            l.add(.Object { fields, rest }, file, node)?
+        },
+        .TypeReference { name, arguments } => {
+            let list = ids_of(l.graph.modules[f], arguments)
+            l.named(name, list, place)?
+        },
+        .TypeName { .. } | .Reference { .. } | .QualifiedName { .. } | .Member { .. } => l.named(node, [], place)?,
+        .Instantiation { expression, arguments, .. } => {
+            let list = ids_of(l.graph.modules[f], arguments)
+            l.named(expression, list, place)?
+        },
+        other => {
+            refuse(l, file, node, "${construct_name(other)} is not supported")?
+            TypeId { at: 0u32 }
+        },
+    }
+}
+
+fn ids_of(m: ParsedModule, list: lava.ListId) -> Vec<lava.NodeId> {
+    let out: Vec<lava.NodeId> = []
+    for id in m.list(list) { out.push(id) }
+    out
+}
+
+/// A union of types that are all finished or started. One type stays itself.
+fn Lowering.union_of(
+    mut l: Lowering, move members: Vec<TypeId>, file: u32, at: lava.NodeId,
+) -> TypeId fails { LoadError } {
+    let unique: Vec<TypeId> = []
+    for m in members {
+        let seen = false
+        for u in unique { if u.at == m.at { seen = true } }
+        if !seen { unique.push(m) }
+    }
+    if unique.len() == 0u64 { return l.share("word never", .Never, file, at)? }
+    if unique.len() == 1u64 { return unique[0] }
+    l.add(.Union { members: unique, tag: .None }, file, at)?
+}
+
+/// Object types are merged into one; anything else is checked member by member.
+fn Lowering.intersect(
+    mut l: Lowering, members: [TypeId], file: u32, at: lava.NodeId,
+) -> TypeId fails { LoadError } {
+    let list: Vec<TypeId> = []
+    for m in members {
+        let seen = false
+        for u in list { if u.at == m.at { seen = true } }
+        if !seen { list.push(m) }
+    }
+    if list.len() == 1u64 { return list[0] }
+    let fields: Vec<FieldType> = []
+    let rest: Option<TypeId> = .None
+    for i in 0..list.len() {
+        let object: Option<TypeId> = l.plain(list[i])
+        let more: Vec<FieldType> = []
+        let more_rest: Option<TypeId> = .None
+        let is_object = false
+        if object is .Some(o) {
+            if l.nodes[o.at.to_u64()] is .Object { fields: theirs, rest: r } {
+                is_object = true
+                more_rest = r
+                for t in theirs { more.push(FieldType { name: t.name.clone(), type: t.type, is_optional: t.is_optional }) }
+            }
+        }
+        if !is_object { return l.add(.Intersection { members: list }, file, at)? }
+        if i == 0u64 {
+            fields = move more
+            rest = more_rest
+            continue
+        }
+        // A field that only one side names must also fit the index signature of the other.
+        if more_rest is .Some(r) {
+            for k in 0..fields.len() {
+                let named = false
+                for t in more { if t.name == fields[k].name { named = true } }
+                if !named {
+                    let both = l.intersect([fields[k].type, r], file, at)?
+                    fields[k].type = both
+                }
+            }
+        }
+        for t in more {
+            let place: Option<u64> = .None
+            for k in 0..fields.len() { if fields[k].name == t.name { place = .Some(k) } }
+            match place {
+                .Some(k) => {
+                    let both = l.intersect([fields[k].type, t.type], file, at)?
+                    fields[k].type = both
+                    fields[k].is_optional = fields[k].is_optional && t.is_optional
+                },
+                .None => {
+                    let type = if rest is .Some(r) { l.intersect([t.type, r], file, at)? } else { t.type }
+                    fields.push(FieldType { name: t.name.clone(), type, is_optional: t.is_optional })
+                },
+            }
+        }
+        if more_rest is .Some(r) {
+            rest = if rest is .Some(old) { .Some(l.intersect([old, r], file, at)?) } else { .Some(r) }
+        }
+    }
+    l.add(.Object { fields, rest }, file, at)?
+}
+
+fn Lowering.tuple_of(
+    mut l: Lowering, node: lava.NodeId, elements: lava.ListId, place: Place,
+) -> TypeId needs { std.sys.Fs } fails { LoadError } {
+    let f = place.file.to_u64()
+    let items: Vec<TypeId> = []
+    let required: u32 = 0
+    let rest: Option<TypeId> = .None
+    for element in ids_of(l.graph.modules[f], elements) {
+        if rest is .Some(_) { refuse(l, place.file, element, "a tuple item after a rest item is not supported")? }
+        let inner = element
+        let is_optional = false
+        let is_rest = false
+        for _ in 0u64..4u64 {
+            match l.graph.modules[f].node(inner).data {
+                .TupleMember { type, is_optional: marked, .. } => {
+                    inner = type
+                    if marked { is_optional = true }
+                },
+                .OptionalType { type } => {
+                    inner = type
+                    is_optional = true
+                },
+                .RestType { type } => {
+                    inner = type
+                    is_rest = true
+                },
+                _ => break,
+            }
+        }
+        let type = l.type_of(inner, place)?
+        if is_rest {
+            let list = l.plain_or_refuse(type, place.file, element)?
+            let item: Option<TypeId> = if l.nodes[list.at.to_u64()] is .Array { element: e } { .Some(e) } else { .None }
+            if item is .None { refuse(l, place.file, element, "a rest item that is not an array is not supported")? }
+            rest = item
+        } else {
+            items.push(type)
+            if !is_optional { required = items.len().to_u32() }
+        }
+    }
+    l.add(.Tuple { items, required, rest }, place.file, node)?
+}
+
+/// Reads the members of an interface or object type into `fields`, and returns the type of its index signature.
+fn Lowering.members_of(
+    mut l: Lowering, list: [lava.NodeId], place: Place, mut fields: Vec<FieldType>,
+) -> Option<TypeId> needs { std.sys.Fs } fails { LoadError } {
+    let file = place.file
+    let f = file.to_u64()
+    let rest: Option<TypeId> = .None
+    for wrapped in list {
+        let member = wrapped
+        if l.graph.modules[f].node(wrapped).data is .Modified { item, .. } { member = item }
+        let data = l.graph.modules[f].node(member).data
+        match data {
+            .PropertySignature { key, type, is_computed, is_optional, .. } => {
+                if is_computed { refuse(l, file, member, "a computed field name is not supported")? }
+                let name = l.field_name(key, file)?
+                let id = match type {
+                    .Some(t) => l.type_of(t, place)?,
+                    .None => l.share("word any", .Any, file, member)?,
+                }
+                put_field(mut fields, FieldType { name, type: id, is_optional })
+            },
+            .IndexSignature { parameter, type, .. } => {
+                let by_text = false
+                if l.graph.modules[f].node(parameter).data is .Typed { annotation: .Some(a), .. } {
+                    by_text = l.graph.modules[f].text(a) == "string"
+                }
+                if !by_text { refuse(l, file, member, "an index signature that is not [key: string] is not supported")? }
+                if rest is .Some(_) { refuse(l, file, member, "two index signatures are not supported")? }
+                rest = .Some(l.type_of(type, place)?)
+            },
+            other => refuse(l, file, member, "${construct_name(other)} is not supported")?,
+        }
+    }
+    rest
+}
+
+fn put_field(mut fields: Vec<FieldType>, move field: FieldType) {
+    for i in 0..fields.len() {
+        if fields[i].name == field.name {
+            fields[i].type = field.type
+            fields[i].is_optional = field.is_optional
+            return
+        }
+    }
+    fields.push(move field)
+}
+
+fn Lowering.field_name(l: Lowering, key: lava.NodeId, file: u32) -> str fails { LoadError } {
+    let m = l.graph.modules[file.to_u64()].node(key).data
+    match m {
+        .Name { .. } | .String { .. } | .Binding { .. } | .Reference { .. } | .TypeName { .. } => {
+            l.graph.modules[file.to_u64()].text(key)
+        },
+        .Number { value } => {
+            let v = value.to_f64()
+            if v < 0.0 || v > 9007199254740991.0 || v != std.f64.floor(v) {
+                refuse(l, file, key, "this number as a field name is not supported")?
+            }
+            "${v.to_u64()}"
+        },
+        _ => {
+            refuse(l, file, key, "this field name is not supported")?
+            ""
+        },
+    }
+}
+
+/// A type written as a name, with its arguments.
+fn Lowering.named(
+    mut l: Lowering, name: lava.NodeId, arguments: [lava.NodeId], place: Place,
+) -> TypeId needs { std.sys.Fs } fails { LoadError } {
+    let file = place.file
+    let f = file.to_u64()
+    let data = l.graph.modules[f].node(name).data
+    if data is .QualifiedName { left, right } {
+        let left_name = l.graph.modules[f].text(left)
+        let right_name = l.graph.modules[f].text(right)
+        let is_simple = !(l.graph.modules[f].node(left).data is .QualifiedName { .. })
+        if is_simple {
+            if l.graph.resolve_in_scope(file, left_name, name)? is .Some(target) {
+                match target {
+                    .Namespace { mod_id } => {
+                        let visited: Vec<str> = []
+                        let found = l.graph.resolve_export(mod_id, right_name, file, name, mut visited)?
+                        return l.declared(found, arguments, place, name)?
+                    },
+                    .Decl { mod_id, name: owner } => {
+                        if l.graph.modules[mod_id.to_u64()].decls.get_view(owner) is .Some(.Enum { node }) {
+                            return l.enum_of(mod_id, node, .Some(right_name), name, file)?
+                        }
+                    },
+                    _ => (),
+                }
+            }
+        }
+        refuse(l, file, name, "'${left_name}.${right_name}' is not supported")?
+    }
+    let word = l.graph.modules[f].text(name)
+    if arguments.len() == 0u64 {
+        if place.params.get_cloned(word) is .Some(id) { return id }
+    }
+    if l.graph.resolve_in_scope(file, word, name)? is .Some(target) {
+        return l.declared(target, arguments, place, name)?
+    }
+    l.built_in(word, arguments, place, name)?
+}
+
+fn Lowering.built_in(
+    mut l: Lowering, word: str, arguments: [lava.NodeId], place: Place, at: lava.NodeId,
+) -> TypeId needs { std.sys.Fs } fails { LoadError } {
+    let file = place.file
+    let wants: u64 = match word {
+        "Array" | "ReadonlyArray" | "Partial" | "Required" | "Readonly" => 1u64,
+        "Record" | "Pick" | "Omit" => 2u64,
+        _ => 0u64,
+    }
+    if wants == 0u64 { refuse(l, file, at, "'${word}' is not declared here, and is not a supported global type")? }
+    if arguments.len() != wants { refuse(l, file, at, "'${word}' needs ${wants} type arguments")? }
+    let first = l.type_of(arguments[0], place)?
+    if word == "Array" || word == "ReadonlyArray" {
+        return l.share("array ${first.at}", .Array { element: first }, file, at)?
+    }
+    if word == "Record" {
+        let value = l.type_of(arguments[1], place)?
+        let key = l.plain_or_refuse(first, file, at)?
+        if l.nodes[key.at.to_u64()] is .Text { return l.add(.Object { fields: [], rest: .Some(value) }, file, at)? }
+        let fields: Vec<FieldType> = []
+        for name in l.key_names(first, file, at)? { fields.push(FieldType { name: name.clone(), type: value, is_optional: false }) }
+        return l.add(.Object { fields, rest: .None }, file, at)?
+    }
+    let object = l.plain_or_refuse(first, file, at)?
+    let fields: Vec<FieldType> = []
+    let rest: Option<TypeId> = .None
+    let is_object = false
+    if l.nodes[object.at.to_u64()] is .Object { fields: theirs, rest: r } {
+        is_object = true
+        rest = r
+        for t in theirs { fields.push(FieldType { name: t.name.clone(), type: t.type, is_optional: t.is_optional }) }
+    }
+    if !is_object { refuse(l, file, at, "'${word}' of something that is not one object type is not supported")? }
+    match word {
+        "Partial" => { for i in 0..fields.len() { fields[i].is_optional = true } },
+        "Required" => { for i in 0..fields.len() { fields[i].is_optional = false } },
+        "Readonly" => return object,
+        _ => {
+            if rest is .Some(_) { refuse(l, file, at, "'${word}' of a type with an index signature is not supported")? }
+            let second = l.type_of(arguments[1], place)?
+            let names = l.key_names(second, file, at)?
+            let is_pick = word == "Pick"
+            if is_pick {
+                for n in names {
+                    let has = false
+                    for t in fields { if t.name == n { has = true } }
+                    if !has { refuse(l, file, at, "Pick names '${n}', which the type does not have")? }
+                }
+            }
+            fields.retain(|t| names.contains(t.name) == is_pick)
+        },
+    }
+    l.add(.Object { fields, rest }, file, at)?
+}
+
+/// The texts of a union of text literals.
+fn Lowering.key_names(l: Lowering, id: TypeId, file: u32, at: lava.NodeId) -> Vec<str> fails { LoadError } {
+    let out: Vec<str> = []
+    let todo: Vec<TypeId> = [id]
+    let steps: u64 = 0
+    while todo.try_pop() is .Some(next) {
+        steps += 1u64
+        if steps > MAX_TYPES { refuse(l, file, at, "too many field names")? }
+        let t = l.plain_or_refuse(next, file, at)?
+        match l.nodes[t.at.to_u64()] {
+            .TextLiteral { value } => out.push(value.clone()),
+            .Union { members, .. } => { for i in 0..members.len() { todo.push(members[members.len() - 1u64 - i]) } },
+            .Never => (),
+            _ => refuse(l, file, at, "field names must be text literals here")?,
+        }
+    }
+    out
+}
+
+/// A type declared in a file, with arguments written at `place`.
+fn Lowering.declared(
+    mut l: Lowering, target: ResolvedTarget, arguments: [lava.NodeId], place: Place, at: lava.NodeId,
+) -> TypeId needs { std.sys.Fs } fails { LoadError } {
+    let args: Vec<TypeId> = []
+    for a in arguments { args.push(l.type_of(a, place)?) }
+    l.declaration(target, args, place.file, at)?
+}
+
+fn Lowering.declaration(
+    mut l: Lowering, target: ResolvedTarget, args: [TypeId], site: u32, at: lava.NodeId,
+) -> TypeId needs { std.sys.Fs } fails { LoadError } {
+    let file: u32 = 0
+    let interfaces: Vec<lava.NodeId> = []
+    let alias: Option<lava.NodeId> = .None
+    let key: str = ""
+    match target {
+        .Namespace { .. } => refuse(l, site, at, "a namespace is not a type")?,
+        .DefaultNode { mod_id, node } => {
+            file = mod_id
+            key = "default"
+            match l.graph.modules[mod_id.to_u64()].node(node).data {
+                .Interface { .. } => interfaces.push(node),
+                .TypeAlias { .. } => alias = .Some(node),
+                _ => refuse(l, mod_id, node, "this default export is not a supported type")?,
+            }
+        },
+        .Decl { mod_id, name } => {
+            file = mod_id
+            key = name.clone()
+            let refused: Option<(str, lava.NodeId)> = .None
+            let listed: Option<lava.NodeId> = .None
+            match l.graph.modules[mod_id.to_u64()].decls.get_view(name) {
+                .Some(.Interfaces { nodes }) => { for n in nodes { interfaces.push(n) } },
+                .Some(.TypeAlias { node }) => alias = .Some(node),
+                .Some(.Enum { node }) => listed = .Some(node),
+                .Some(.Refused { kind, node }) => refused = .Some((kind.clone(), node)),
+                .None => (),
+            }
+            if refused is .Some(r) {
+                let (kind, node) = r
+                refuse(l, mod_id, node, "'${name}' is a ${kind}, which is not supported as a type")?
+            }
+            if listed is .Some(node) {
+                if args.len() > 0u64 { refuse(l, site, at, "'${name}' takes no type arguments")? }
+                return l.enum_of(mod_id, node, .None, at, site)?
+            }
+        },
+    }
+    let m = file.to_u64()
+    let params_at: Option<lava.NodeId> = .None
+    if alias is .Some(node) {
+        if l.graph.modules[m].node(node).data is .TypeAlias { parameters, .. } { params_at = parameters }
+    } else if interfaces.len() > 0u64 {
+        if l.graph.modules[m].node(interfaces[0]).data is .Interface { head: .Some(h), .. } {
+            if l.graph.modules[m].node(h).data is .InterfaceHead { parameters, .. } { params_at = parameters }
+        }
+        if interfaces.len() > 1u64 && params_at is .Some(_) {
+            refuse(l, file, interfaces[1], "a generic interface that is declared twice is not supported")?
+        }
+    } else {
+        refuse(l, site, at, "'${key}' is not a supported type")?
+    }
+    let scope: Map<str, TypeId> = Map.new()
+    let full = args.to_vec()
+    let count: u64 = 0
+    if params_at is .Some(p) {
+        if l.graph.modules[m].node(p).data is .TypeParameters { parameters } {
+            for param in ids_of(l.graph.modules[m], parameters) {
+                let bare = param
+                if l.graph.modules[m].node(param).data is .Modified { item, .. } { bare = item }
+                let .TypeParameter { name, default, .. } = l.graph.modules[m].node(bare).data else { continue }
+                let word = l.graph.modules[m].text(name)
+                if count >= full.len() {
+                    match default {
+                        .Some(d) => {
+                            let made = l.type_of(d, Place { file, params: scope.clone() })?
+                            full.push(made)
+                        },
+                        .None => refuse(l, site, at, "'${key}' needs a type argument for '${word}'")?,
+                    }
+                }
+                scope.insert(word, full[count])
+                count += 1u64
+            }
+        }
+    }
+    if args.len() > count { refuse(l, site, at, "'${key}' takes ${count} type arguments")? }
+    let id_key = "type ${file} ${key}"
+    for a in full { id_key = "${id_key},${a.at}" }
+    if l.known.get_cloned(id_key) is .Some(id) { return id }
+    // An empty union marks a type that is not finished. It then stands for its body.
+    let id = l.add(.Union { members: [], tag: .None }, site, at)?
+    l.known.insert(id_key, id)
+    let place = Place { file, params: move scope }
+    if alias is .Some(node) {
+        if l.graph.modules[m].node(node).data is .TypeAlias { type, .. } {
+            let body = l.type_of(type, place)?
+            l.nodes[id.at.to_u64()] = .Union { members: [body], tag: .None }
+            let _ = l.plain_or_refuse(id, file, node)?
+        }
+        return id
+    }
+    let fields: Vec<FieldType> = []
+    let rest: Option<TypeId> = .None
+    for node in interfaces {
+        let .Interface { head, .. } = l.graph.modules[m].node(node).data else { continue }
+        let .Some(h) = head else { continue }
+        let .InterfaceHead { parents, .. } = l.graph.modules[m].node(h).data else { continue }
+        for parent in ids_of(l.graph.modules[m], parents) {
+            let made = l.type_of(parent, place)?
+            let object = l.plain_or_refuse(made, file, parent)?
+            let is_object = false
+            if l.nodes[object.at.to_u64()] is .Object { fields: theirs, rest: r } {
+                is_object = true
+                for t in theirs {
+                    put_field(mut fields, FieldType { name: t.name.clone(), type: t.type, is_optional: t.is_optional })
+                }
+                if r is .Some(_) { rest = r }
+            }
+            if !is_object { refuse(l, file, parent, "extending something that is not one object type is not supported")? }
+        }
+    }
+    for node in interfaces {
+        let .Interface { members, .. } = l.graph.modules[m].node(node).data else { continue }
+        let list = ids_of(l.graph.modules[m], members)
+        if l.members_of(list, place, mut fields)? is .Some(r) { rest = .Some(r) }
+    }
+    l.nodes[id.at.to_u64()] = if fields.len() == 0u64 && rest is .None { TypeNode.NonNull } else { TypeNode.Object { fields, rest } }
+    id
+}
+
+/// All values of an enum, or the value of one member.
+fn Lowering.enum_of(
+    mut l: Lowering, file: u32, node: lava.NodeId, only: Option<str>, at: lava.NodeId, site: u32,
+) -> TypeId fails { LoadError } {
+    let m = file.to_u64()
+    let .Enum { members, .. } = l.graph.modules[m].node(node).data else { return l.share("word never", .Never, site, at)? }
+    let out: Vec<TypeId> = []
+    let next: Option<f64> = .Some(0.0)
+    for member in ids_of(l.graph.modules[m], members) {
+        let .EnumMember { name, value } = l.graph.modules[m].node(member).data else { continue }
+        let made: Option<TypeId> = .None
+        match value {
+            .None => {
+                if next is .Some(n) {
+                    made = .Some(l.share("number ${std.f64.to_bits(n)}", .NumberLiteral { value: n }, file, member)?)
+                    next = .Some(n + 1.0)
+                }
+            },
+            .Some(v) => {
+                next = .None
+                match l.graph.modules[m].node(v).data {
+                    .String { .. } | .Number { .. } | .Unary { .. } => {
+                        let id = l.literal_of(v, file)?
+                        if l.nodes[id.at.to_u64()] is .NumberLiteral { value: n } { next = .Some(n + 1.0) }
+                        made = .Some(id)
+                    },
+                    _ => (),
+                }
+            },
+        }
+        let .Some(id) = made else {
+            refuse(l, file, member, "a computed enum value is not supported")?
+            continue
+        }
+        if only is .Some(wanted) {
+            if l.graph.modules[m].text(name) == wanted { return id }
+        }
+        out.push(id)
+    }
+    if only is .Some(wanted) { refuse(l, site, at, "the enum has no member '${wanted}'")? }
+    l.union_of(move out, site, at)?
+}
+
+fn Lowering.literal_of(mut l: Lowering, node: lava.NodeId, file: u32) -> TypeId fails { LoadError } {
+    let f = file.to_u64()
+    match l.graph.modules[f].node(node).data {
+        .String { .. } => {
+            let text = l.graph.modules[f].text(node)
+            l.share("text ${text}", .TextLiteral { value: text.clone() }, file, node)?
+        },
+        .Number { value } => {
+            let v = value.to_f64()
+            l.share("number ${std.f64.to_bits(v)}", .NumberLiteral { value: v }, file, node)?
+        },
+        .Unary { argument, .. } => {
+            if l.graph.modules[f].node(argument).data is .Number { value } {
+                if l.graph.modules[f].text(node).starts_with("-") {
+                    let v = 0.0f64 - value.to_f64()
+                    return l.share("number ${std.f64.to_bits(v)}", .NumberLiteral { value: v }, file, node)?
+                }
+            }
+            refuse(l, file, node, "a computed enum value is not supported")?
+            TypeId { at: 0u32 }
+        },
+        _ => {
+            refuse(l, file, node, "a computed enum value is not supported")?
+            TypeId { at: 0u32 }
+        },
+    }
+}
+
+/// Flattens unions, and finds the field that tells the object members of each union apart.
+fn finish_unions(mut model: Model) {
+    for i in 0..model.nodes.len() {
+        let flat: Vec<TypeId> = []
+        let is_wide = false
+        if model.nodes[i] is .Union { members, .. } { is_wide = members.len() > 1u64 }
+        if !is_wide { continue }
+        let todo: Vec<TypeId> = [TypeId { at: i.to_u32() }]
+        let seen: Map<u32, bool> = Map.new()
+        while todo.try_pop() is .Some(next) {
+            if seen.contains(next.at) { continue }
+            seen.insert(next.at, true)
+            match model.nodes[next.at.to_u64()] {
+                .Union { members, .. } => { for k in 0..members.len() { todo.push(members[members.len() - 1u64 - k]) } },
+                _ => flat.push(next),
+            }
+        }
+        let tag = find_tag(model, flat)
+        model.nodes[i] = .Union { members: flat, tag }
+    }
+}
+
+fn find_tag(model: Model, members: [TypeId]) -> Option<str> {
+    let objects: Vec<TypeId> = []
+    for m in members {
+        match model.nodes[m.at.to_u64()] {
+            .Object { .. } => objects.push(m),
+            .Any | .NonNull | .NonPrimitive | .Intersection { .. } => return .None,
+            _ => (),
+        }
+    }
+    if objects.len() < 2u64 { return .None }
+    let .Object { fields, .. } = model.nodes[objects[0].at.to_u64()] else { return .None }
+    for f in fields {
+        let texts: Map<str, bool> = Map.new()
+        let good = true
+        for o in objects {
+            let is_required = false
+            if model.nodes[o.at.to_u64()] is .Object { fields: theirs, .. } {
+                for t in theirs { if t.name == f.name { is_required = !t.is_optional } }
+            }
+            match tag_text(model, o, f.name) {
+                .Some(text) => {
+                    if !is_required || texts.contains(text) { good = false }
+                    texts.insert(text, true)
+                },
+                .None => good = false,
+            }
+            if !good { break }
+        }
+        if good { return .Some(f.name.clone()) }
+    }
+    .None
+}
+
+/// Loads the type `name` from the file at `path`, and everything it uses.
+pub fn load_model(path: str, name: str) -> Model needs { std.sys.Fs } fails { LoadError } {
+    let l = Lowering { graph: ModuleGraph.new(), nodes: [], known: Map.new(), depth: 0u64 }
+    let file = l.graph.load_entry(path)?
+    let target = l.graph.resolve_entry_type(file, name)?
+    let count = l.graph.modules[file.to_u64()].nodes.len()
+    let top: lava.NodeId = std.arena.Ordinal.of(if count > 0u64 { count - 1u64 } else { 0u64 })
+    let root = l.declaration(target, [], file, top)?
+    let model = Model { nodes: l.nodes, root }
+    finish_unions(mut model)
+    model
+}

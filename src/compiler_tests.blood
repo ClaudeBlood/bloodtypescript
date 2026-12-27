@@ -1,0 +1,357 @@
+namespace bloodtype
+
+// Made from .job/cases.json, whose answers come from the TypeScript compiler. Do not edit.
+
+test "compiler case: plain ok" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:string;b:number}", "{\"a\":\"x\",\"b\":1}", false) == "ok") == true
+    }
+}
+
+test "compiler case: plain missing" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:string;b:number}", "{\"a\":\"x\"}", false) == "ok") == false
+    }
+}
+
+test "compiler case: wrong kind" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{b:number}", "{\"b\":\"42\"}", false) == "ok") == false
+    }
+}
+
+test "compiler case: optional missing" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a?:string}", "{}", false) == "ok") == true
+    }
+}
+
+test "compiler case: optional null" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a?:string}", "{\"a\":null}", false) == "ok") == false
+    }
+}
+
+test "compiler case: undefined union missing" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:string|undefined}", "{}", false) == "ok") == false
+    }
+}
+
+test "compiler case: nullable" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:string|null}", "{\"a\":null}", false) == "ok") == true
+    }
+}
+
+test "compiler case: any" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:any}", "{\"a\":[1]}", false) == "ok") == true
+    }
+}
+
+test "compiler case: any missing" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:any}", "{}", false) == "ok") == false
+    }
+}
+
+test "compiler case: unknown missing" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:unknown}", "{}", false) == "ok") == false
+    }
+}
+
+test "compiler case: never" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:never}", "{\"a\":1}", false) == "ok") == false
+    }
+}
+
+test "compiler case: bigint" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=bigint", "1", false) == "ok") == false
+    }
+}
+
+test "compiler case: object arr" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=object", "[1]", false) == "ok") == true
+    }
+}
+
+test "compiler case: object num" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=object", "1", false) == "ok") == false
+    }
+}
+
+test "compiler case: empty obj type num" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T={}", "1", false) == "ok") == true
+    }
+}
+
+test "compiler case: empty obj type null" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T={}", "null", false) == "ok") == false
+    }
+}
+
+test "compiler case: literal" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=\"a\"|\"b\"", "\"a\"", false) == "ok") == true
+    }
+}
+
+test "compiler case: literal bad" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=\"a\"|\"b\"", "\"c\"", false) == "ok") == false
+    }
+}
+
+test "compiler case: num literal exp" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=1", "1e0", false) == "ok") == true
+    }
+}
+
+test "compiler case: bool literal" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=true", "false", false) == "ok") == false
+    }
+}
+
+test "compiler case: enum str" {
+    provide { std.sys.MemFs } {
+        assert (verdict("enum E{A=\"a\",B=\"b\"} type T=E", "\"a\"", false) == "ok") == true
+    }
+}
+
+test "compiler case: enum num" {
+    provide { std.sys.MemFs } {
+        assert (verdict("enum E{A,B} type T=E", "1", false) == "ok") == true
+    }
+}
+
+test "compiler case: enum num bad" {
+    provide { std.sys.MemFs } {
+        assert (verdict("enum E{A,B} type T=E", "7", false) == "ok") == false
+    }
+}
+
+test "compiler case: array" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=number[]", "[1,2]", false) == "ok") == true
+    }
+}
+
+test "compiler case: array bad" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=number[]", "[1,\"2\"]", false) == "ok") == false
+    }
+}
+
+test "compiler case: obj for array" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=number[]", "{\"length\":0}", false) == "ok") == false
+    }
+}
+
+test "compiler case: array for obj" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{length:number}", "[1]", false) == "ok") == false
+    }
+}
+
+test "compiler case: string for obj" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{length:number}", "\"abc\"", false) == "ok") == false
+    }
+}
+
+test "compiler case: tuple" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=[string,number]", "[\"a\",1]", false) == "ok") == true
+    }
+}
+
+test "compiler case: tuple short" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=[string,number]", "[\"a\"]", false) == "ok") == false
+    }
+}
+
+test "compiler case: tuple long" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=[string,number]", "[\"a\",1,2]", false) == "ok") == false
+    }
+}
+
+test "compiler case: tuple opt" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=[string,number?]", "[\"a\"]", false) == "ok") == true
+    }
+}
+
+test "compiler case: tuple rest" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=[string,...number[]]", "[\"a\",1,2]", false) == "ok") == true
+    }
+}
+
+test "compiler case: tuple rest bad" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=[string,...number[]]", "[\"a\",1,\"2\"]", false) == "ok") == false
+    }
+}
+
+test "compiler case: disc union" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T={k:\"a\";x:number}|{k:\"b\";y:string}", "{\"k\":\"b\",\"y\":\"s\"}", false) == "ok") == true
+    }
+}
+
+test "compiler case: disc union bad" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T={k:\"a\";x:number}|{k:\"b\";y:string}", "{\"k\":\"b\"}", false) == "ok") == false
+    }
+}
+
+test "compiler case: intersection" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T={a:1}&{b:2}", "{\"a\":1,\"b\":2}", false) == "ok") == true
+    }
+}
+
+test "compiler case: intersection bad" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T={a:1}&{b:2}", "{\"a\":1}", false) == "ok") == false
+    }
+}
+
+test "compiler case: record" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=Record<string,number>", "{\"a\":1}", false) == "ok") == true
+    }
+}
+
+test "compiler case: record bad" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=Record<string,number>", "{\"a\":\"1\"}", false) == "ok") == false
+    }
+}
+
+test "compiler case: record keys missing" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=Record<\"a\"|\"b\",number>", "{\"a\":1}", false) == "ok") == false
+    }
+}
+
+test "compiler case: index sig bad" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{[k:string]:number}", "{\"z\":null}", false) == "ok") == false
+    }
+}
+
+test "compiler case: partial" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=Partial<{a:string}>", "{}", false) == "ok") == true
+    }
+}
+
+test "compiler case: required" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=Required<{a?:string}>", "{}", false) == "ok") == false
+    }
+}
+
+test "compiler case: pick" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=Pick<{a:string;b:number},\"a\">", "{\"a\":\"x\"}", false) == "ok") == true
+    }
+}
+
+test "compiler case: omit" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=Omit<{a:string;b:number},\"b\">", "{\"a\":\"x\"}", false) == "ok") == true
+    }
+}
+
+test "compiler case: omit bad" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T=Omit<{a:string;b:number},\"b\">", "{\"b\":1}", false) == "ok") == false
+    }
+}
+
+test "compiler case: extends" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface A{a:string} interface T extends A{b:number}", "{\"b\":1}", false) == "ok") == false
+    }
+}
+
+test "compiler case: merged" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:string} interface T{b:number}", "{\"a\":\"x\"}", false) == "ok") == false
+    }
+}
+
+test "compiler case: generic" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface P<X>{items:X[]} type T=P<number>", "{\"items\":[1]}", false) == "ok") == true
+    }
+}
+
+test "compiler case: generic default" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface P<X=string>{v:X} type T=P", "{\"v\":1}", false) == "ok") == false
+    }
+}
+
+test "compiler case: recursive" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T={v:number;kids:T[]}", "{\"v\":1,\"kids\":[{\"v\":2,\"kids\":[]}]}", false) == "ok") == true
+    }
+}
+
+test "compiler case: recursive bad" {
+    provide { std.sys.MemFs } {
+        assert (verdict("type T={v:number;kids:T[]}", "{\"v\":1,\"kids\":[{\"v\":\"2\",\"kids\":[]}]}", false) == "ok") == false
+    }
+}
+
+test "compiler case: escaped key" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{ab:number}", "{\"\\u0061b\":1}", false) == "ok") == true
+    }
+}
+
+test "compiler case: duplicate last bad" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:number}", "{\"a\":1,\"a\":\"x\"}", false) == "ok") == false
+    }
+}
+
+test "compiler case: duplicate last ok" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:number}", "{\"a\":\"x\",\"a\":1}", false) == "ok") == true
+    }
+}
+
+test "compiler case: extra field" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:number}", "{\"a\":1,\"z\":2}", false) == "ok") == true
+    }
+}
+
+test "compiler case: extra nested" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a:{b:number}}", "{\"a\":{\"b\":1,\"z\":2}}", false) == "ok") == true
+    }
+}
+
+test "compiler case: weak type" {
+    provide { std.sys.MemFs } {
+        assert (verdict("interface T{a?:number}", "{\"z\":1}", false) == "ok") == true
+    }
+}

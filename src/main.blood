@@ -1,7 +1,181 @@
 namespace bloodtype
 
-pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let tree = lava.parse(b"interface T { a?: string }", lava.Options { dialect: .TypeScript }) catch { _ => return 3 }
-    std.sys.Stdio.write_out("${tree.nodes().len()} nodes\n")?
-    0
+const MAX_DATA_BYTES: u64 = 0x0100_0000_0000
+
+const USAGE: str = """
+bloodtype: check JSON against the TypeScript types you already have
+
+  bloodtype check DATA --type NAME --from FILE.ts [--strict] [--max-errors N] [--format text|json]
+
+DATA is a .json file with one value, a .jsonl or .ndjson file with one value per line, or - for lines from standard input.
+
+  --strict         refuse fields that the type does not name
+  --max-errors N   print at most N errors (default 20); all values are still counted
+  --format json    print one JSON object per error, then one with the totals
+
+Exit codes: 0 all values match, 1 some do not, 2 wrong usage or unreadable file, 3 the type uses something not supported.
+
+"""
+
+struct Wish {
+    data: str = "",
+    type: str = "",
+    from_file: str = "",
+    strict: bool = false,
+    as_json: bool = false,
+    max_errors: u64 = 20,
+}
+
+@derive(std.Json)
+struct ErrorLine { file: str, line: u64, column: u64, path: str, message: str }
+
+@derive(std.Json)
+struct TotalLine { values: u64, bad: u64, errors: u64 }
+
+enum BadUsage { Text { message: str } }
+
+fn read_wish(args: [str]) -> Wish fails { BadUsage } {
+    if args.len() == 0u64 || args[0] != "check" { fail BadUsage.Text { message: "the first word must be 'check'" } }
+    let w = Wish {}
+    let i: u64 = 1
+    while i < args.len() {
+        let word = args[i].clone()
+        i += 1u64
+        match word {
+            "--strict" => w.strict = true,
+            "--type" | "--from" | "--max-errors" | "--format" => {
+                if i >= args.len() { fail BadUsage.Text { message: "${word} needs a value" } }
+                let value = args[i].clone()
+                i += 1u64
+                match word {
+                    "--type" => w.type = value,
+                    "--from" => w.from_file = value,
+                    "--format" => {
+                        if value != "text" && value != "json" { fail BadUsage.Text { message: "--format is text or json" } }
+                        w.as_json = value == "json"
+                    },
+                    _ => w.max_errors = try { std.json.decode<u64>(value)? } catch { _ => fail BadUsage.Text { message: "--max-errors needs a number" } },
+                }
+            },
+            _ => {
+                if word.starts_with("--") { fail BadUsage.Text { message: "unknown option ${word}" } }
+                if w.data != "" { fail BadUsage.Text { message: "only one data file can be checked at a time" } }
+                w.data = word
+            },
+        }
+    }
+    if w.data == "" { fail BadUsage.Text { message: "no data file given" } }
+    if w.type == "" { fail BadUsage.Text { message: "--type is missing" } }
+    if w.from_file == "" { fail BadUsage.Text { message: "--from is missing" } }
+    w
+}
+
+struct Totals { values: u64, bad: u64, errors: u64, shown: u64 }
+
+/// Line and column, from 1, of a byte in a text that starts at `line`.
+fn place_of(text: [u8], offset: u64, line: u64) -> (u64, u64) {
+    let end = if offset < text.len() { offset } else { text.len() }
+    let l = line
+    let from: u64 = 0
+    while true {
+        let at = std.bytes.find_byte(text, from, end, 0x0au8)
+        if at >= end { break }
+        l += 1u64
+        from = at + 1u64
+    }
+    (l, end - from + 1u64)
+}
+
+fn check_text(
+    model: Model, mut c: Checker, text: [u8], line: u64, w: Wish, mut t: Totals, mut out: std.bytes.Bytes,
+) {
+    let errors: Vec<CheckError> = []
+    let ok = c.check_bytes(model, text, CheckOptions { strict: w.strict, max_errors: 10000u64 }, mut errors)
+    t.values += 1u64
+    if ok { return }
+    t.bad += 1u64
+    if errors.is_empty() { errors.push(CheckError { path: "", message: "does not match", offset: 0u64 }) }
+    t.errors += errors.len()
+    for e in errors {
+        if t.shown >= w.max_errors { break }
+        t.shown += 1u64
+        let (at_line, column) = place_of(text, e.offset, line)
+        if w.as_json {
+            out.push_str(std.json.encode(ErrorLine {
+                file: w.data.clone(), line: at_line, column, path: e.path.clone(), message: e.message.clone(),
+            }))
+            out.push_byte('\n')
+        } else {
+            let path = if e.path == "" { "" } else { "${e.path}: " }
+            out.push_str("${w.data}:${at_line}:${column}: ${path}${e.message}\n")
+        }
+    }
+}
+
+pub fn run(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() == 0u64 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
+        std.sys.Stdio.write_out(USAGE)?
+        return if args.len() == 0u64 { 2 } else { 0 }
+    }
+    let w = try { read_wish(args)? } catch { BadUsage.Text { message } => {
+        std.sys.Stdio.write_err_bytes("bloodtype: ${message}\n\n${USAGE}")?
+        return 2
+    } }
+    let model = try { load_model(w.from_file, w.type)? } catch { e => match e {
+        .Io { message, file, line, column } => {
+            std.sys.Stdio.write_err_bytes("${file}:${line}:${column}: ${message}\n")?
+            return 2
+        },
+        .Unsupported { refusal } => {
+            std.sys.Stdio.write_err_bytes("${refusal.file}:${refusal.line}:${refusal.column}: ${refusal.message}\n")?
+            return 3
+        },
+    } }
+    let whole = try {
+        if w.data == "-" { std.sys.Stdio.read_all_bytes(MAX_DATA_BYTES)? } else { std.sys.Fs.read_regular_bounded(w.data, MAX_DATA_BYTES)? }
+    } catch { e => {
+        std.sys.Stdio.write_err_bytes("bloodtype: cannot read '${w.data}': ${e.kind.message()}\n")?
+        return 2
+    } }
+    let data: [u8] = whole.view_of()
+    if data.len() >= 3u64 && data[0] == 0xefu8 && data[1] == 0xbbu8 && data[2] == 0xbfu8 { data = data[3u64..data.len()] }
+    let c = Checker.new()
+    let t = Totals { values: 0u64, bad: 0u64, errors: 0u64, shown: 0u64 }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    if w.data == "-" || w.data.ends_with(".jsonl") || w.data.ends_with(".ndjson") {
+        let from: u64 = 0
+        let line: u64 = 0
+        while from < data.len() {
+            let end = std.bytes.find_byte(data, from, data.len(), 0x0au8)
+            line += 1u64
+            let text = data[from..end]
+            from = end + 1u64
+            let is_blank = true
+            for b in text {
+                if b != 0x20u8 && b != 0x09u8 && b != 0x0du8 {
+                    is_blank = false
+                    break
+                }
+            }
+            if is_blank { continue }
+            check_text(model, mut c, text, line, w, mut t, mut out)
+        }
+    } else {
+        check_text(model, mut c, data, 1u64, w, mut t, mut out)
+    }
+    if w.as_json {
+        out.push_str(std.json.encode(TotalLine { values: t.values, bad: t.bad, errors: t.errors }))
+        out.push_byte('\n')
+    } else if t.bad == 0u64 {
+        out.push_str("${t.values} checked, all match ${w.type}\n")
+    } else {
+        if t.shown < t.errors { out.push_str("... ${t.errors - t.shown} more errors\n") }
+        out.push_str("${t.values} checked, ${t.bad} do not match ${w.type}\n")
+    }
+    let _ = std.sys.Stdio.write_out_or_broken_pipe(out.view_of())?
+    if t.bad == 0u64 { 0 } else { 1 }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    run(std.os.args())?
 }

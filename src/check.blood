@@ -8,7 +8,7 @@ pub struct CheckOptions {
     /// Stop recording errors once this many have been collected (0 means unlimited).
     pub max_errors: u64 = 0,
     /// Maximum container nesting depth allowed in checked data.
-    pub max_depth: u64 = 512,
+    pub max_depth: u64 = 100,
 }
 
 /// One validation error with JavaScript-style path, message, and byte offset in the JSON input.
@@ -32,7 +32,10 @@ pub struct Checker {
     priv key_buf: std.bytes.Bytes,
     priv bitset_words: Vec<u64>,
     priv str_scratch: std.bytes.Bytes,
-    priv matched_objs: Vec<u32>,
+    /// Above zero while one of several types is tried.
+    priv probing: u64,
+    /// Results by type and offset, only for the value being checked and only while `probing`.
+    priv memo: Map<u64, u8>,
 }
 
 pub fn Checker.new() -> Checker {
@@ -41,7 +44,8 @@ pub fn Checker.new() -> Checker {
         key_buf: std.bytes.Bytes.new(),
         bitset_words: Vec.new<u64>(),
         str_scratch: std.bytes.Bytes.new(),
-        matched_objs: Vec.new<u32>(),
+        probing: 0u64,
+        memo: Map.new(),
     }
 }
 
@@ -314,6 +318,11 @@ const STEP_OK: u8 = 0u8
 const STEP_MISMATCH: u8 = 1u8
 const STEP_SYNTAX: u8 = 2u8
 
+/// A number as TypeScript writes it: `1`, not `1.0`.
+fn number_text(v: f64) -> str {
+    if v == std.f64.floor(v) && v > -9007199254740992.0 && v < 9007199254740992.0 { "${v.to_i64()}" } else { "${v}" }
+}
+
 fn step_from_syn(syn: bool) -> u8 {
     if syn { STEP_SYNTAX } else { STEP_MISMATCH }
 }
@@ -356,6 +365,24 @@ fn check_number(
     want_lit: Option<f64>,
 ) -> u8 {
     let start_off: u64 = p.offset()
+    if want_lit is .Some(want) {
+        let raw = try { p.read_raw()? } catch { b => {
+            push_bad(model, c, opts, silent, mut errors, b)
+            return STEP_SYNTAX
+        } }
+        let one = std.json.Pull.new(raw)
+        let got = try { Option.Some(one.read_f64()?) } catch { _ => Option<f64>.None }
+        if got is .Some(v) {
+            if v == want { return STEP_OK }
+        }
+        if !silent {
+            let shown: std.bytes.Bytes = std.bytes.Bytes.new()
+            push_escaped_preview(mut shown, raw, MAX_PREVIEW_CHARS)
+            let text = "expected ${number_text(want)}, got number ${shown.into_str_lossy()}"
+            push_err(model, c, opts, silent, mut errors, start_off, text)
+        }
+        return STEP_MISMATCH
+    }
     let val = try { p.read_f64()? } catch { _ => {
         return report_number_overflow(model, c, mut p, opts, silent, mut errors, start_off)
     } }
@@ -363,16 +390,7 @@ fn check_number(
         push_err(model, c, opts, silent, mut errors, start_off, "number out of f64 range")
         return STEP_MISMATCH
     }
-    match want_lit {
-        .None => STEP_OK,
-        .Some(want) => {
-            if val == want {
-                return STEP_OK
-            }
-            push_err(model, c, opts, silent, mut errors, start_off, "expected ${want}, got number ${val}")
-            STEP_MISMATCH
-        },
-    }
+    STEP_OK
 }
 
 fn check_node_impl(
@@ -506,7 +524,7 @@ fn check_node_impl(
             if kind is .Number {
                 return check_number(model, c, mut p, opts, silent, mut errors, .Some(want))
             }
-            let exp: str = "${want}"
+            let exp: str = number_text(want)
             let syn = fail_mismatch(model, c, mut p, opts, silent, mut errors, exp, kind, start_off)
             return step_from_syn(syn)
         },
@@ -545,12 +563,9 @@ fn check_node_impl(
             return step_from_syn(syn)
         },
         _ => {
-            push_err(model, c, opts, silent, mut errors, start_off, "unsupported node")
-            let _ = try { p.skip_value()? } catch { b => {
-                push_bad(model, c, opts, silent, mut errors, b)
-                return STEP_SYNTAX
-            } }
-            return STEP_MISMATCH
+            return check_container(
+                model, id, mut c, mut p, opts, depth, type_depth, silent, suppress_top_strict, mut errors, kind,
+            )
         },
     }
 }
@@ -567,8 +582,10 @@ pub fn Checker.check_node(
     c.path.clear()
     c.key_buf.clear()
     c.bitset_words.clear()
-    c.matched_objs.clear()
+    c.probing = 0u64
+    c.memo.clear()
     let res = check_node_impl(model, id, mut c, mut p, opts, 0u64, 0u64, false, false, mut errors)
+    errors.retain(|e| e.offset != DROPPED)
     res == STEP_OK
 }
 

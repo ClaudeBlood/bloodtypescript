@@ -1,0 +1,570 @@
+namespace bloodtype
+
+/// Marks an error that a later duplicate of the same key made void. `check_node` removes these.
+const DROPPED: u64 = std.u64.MAX
+
+/// The types from here on can hold other types. Their checks return `STEP_OK`, `STEP_MISMATCH` or `STEP_SYNTAX`.
+/// `lenient` is true inside an intersection, which looks for unknown fields itself.
+fn check_container(
+    model: Model,
+    id: TypeId,
+    mut c: Checker,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    depth: u64,
+    type_depth: u64,
+    silent: bool,
+    lenient: bool,
+    mut errors: Vec<CheckError>,
+    kind: std.json.Kind,
+) -> u8 {
+    // While alternatives are tried, the same value can be checked against the same type many times.
+    let start = p.offset()
+    let keep = c.probing > 0u64 && id.at < 16384u32 && start < 0x0000_ffff_ffff_ffffu64
+    let key: u64 = if keep {
+        (id.at.to_u64() * 2u64 + (if lenient { 1u64 } else { 0u64 })) * 0x0001_0000_0000_0000u64 + start
+    } else {
+        0u64
+    }
+    if keep {
+        if c.memo.get_cloned(key) is .Some(known) {
+            if known == STEP_OK || silent {
+                let _ = try { p.skip_value()? } catch { b => {
+                    push_bad(model, c, opts, silent, mut errors, b)
+                    return STEP_SYNTAX
+                } }
+                return known
+            }
+        }
+    }
+    let at = id.at.to_u64()
+    let step: u8 = match model.nodes[at] {
+        .Object { .. } => {
+            if kind is .Object {
+                check_object(model, id, mut c, mut p, opts, depth, silent, lenient, mut errors)
+            } else {
+                step_from_syn(fail_mismatch(model, c, mut p, opts, silent, mut errors, "object", kind, start))
+            }
+        },
+        .Array { .. } | .Tuple { .. } => {
+            if kind is .Array {
+                check_array(model, id, mut c, mut p, opts, depth, silent, mut errors)
+            } else {
+                step_from_syn(fail_mismatch(model, c, mut p, opts, silent, mut errors, "array", kind, start))
+            }
+        },
+        .Union { .. } => check_union(model, id, mut c, mut p, opts, depth, type_depth, silent, lenient, mut errors, kind),
+        .Intersection { .. } => {
+            check_intersection(model, id, mut c, mut p, opts, depth, type_depth, silent, lenient, mut errors, kind)
+        },
+        _ => STEP_MISMATCH,
+    }
+    if keep && step != STEP_SYNTAX { c.memo.insert(key, step) }
+    step
+}
+
+/// Reads past a value that is not checked.
+fn skip_as(
+    model: Model,
+    c: Checker,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    silent: bool,
+    mut errors: Vec<CheckError>,
+    step: u8,
+) -> u8 {
+    let _ = try { p.skip_value()? } catch { b => {
+        push_bad(model, c, opts, silent, mut errors, b)
+        return STEP_SYNTAX
+    } }
+    step
+}
+
+fn find_field(fields: [FieldType], raw: [u8], hint: u64) -> Option<u64> {
+    let n = fields.len()
+    // Files usually repeat the fields in the order of the type.
+    for k in 0..n {
+        let i = if hint + k < n { hint + k } else { hint + k - n }
+        if raw_matches_str(raw, fields[i].name) { return .Some(i) }
+    }
+    .None
+}
+
+fn check_object(
+    model: Model,
+    id: TypeId,
+    mut c: Checker,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    depth: u64,
+    silent: bool,
+    lenient: bool,
+    mut errors: Vec<CheckError>,
+) -> u8 {
+    let start = p.offset()
+    if depth >= opts.max_depth {
+        push_err(model, c, opts, silent, mut errors, start, "nested deeper than ${opts.max_depth} levels")
+        return skip_as(model, c, mut p, opts, silent, mut errors, STEP_MISMATCH)
+    }
+    let .Object { fields, rest } = model.nodes[id.at.to_u64()] else { return STEP_MISMATCH }
+    let _ = try { p.enter_object()? } catch { b => {
+        push_bad(model, c, opts, silent, mut errors, b)
+        return STEP_SYNTAX
+    } }
+    let n = fields.len()
+    let bits = c.bitset_words.len()
+    let words = (n + 63u64) / 64u64
+    for _ in 0..words { c.bitset_words.push(0u64) }
+    // The keys whose last value so far does not match, with the range of its errors.
+    let failed: Map<str, (u64, u64)> = Map.new()
+    let hint: u64 = 0
+    while true {
+        let next = try { p.next_field_key()? } catch { b => {
+            push_bad(model, c, opts, silent, mut errors, b)
+            return STEP_SYNTAX
+        } }
+        let .Some(raw) = next else { break }
+        if failed.len() > 0u64 {
+            let name = try { std.json.key_str(raw)? } catch { _ => "" }
+            if failed.remove(name) is .Some(range) {
+                let (from, to) = range
+                for e in from..to {
+                    if e < errors.len() { errors[e].offset = DROPPED }
+                }
+            }
+        }
+        let found: Option<u64> = if n > 0u64 { find_field(fields.view_of(), raw, hint) } else { .None }
+        let want: Option<TypeId> = match found {
+            .Some(i) => {
+                hint = if i + 1u64 < n { i + 1u64 } else { 0u64 }
+                let w = bits + i / 64u64
+                c.bitset_words[w] = c.bitset_words[w] | (1u64 << (i % 64u64))
+                .Some(fields[i].type)
+            },
+            .None => rest,
+        }
+        let mark = c.key_buf.len()
+        // The key is kept: `raw` cannot be used once the value is read.
+        c.key_buf.push_bytes(raw)
+        let key_end = c.key_buf.len()
+        match found {
+            .Some(i) => c.path.push(.Field { node: id.at, field: i.to_u32() }),
+            .None => c.path.push(.KeySpan { lo: mark, hi: key_end }),
+        }
+        let first_error = errors.len()
+        let step: u8 = match want {
+            .Some(t) => check_node_impl(model, t, mut c, mut p, opts, depth + 1u64, 0u64, silent, false, mut errors),
+            .None => {
+                if opts.strict && !lenient {
+                    push_err(model, c, opts, silent, mut errors, p.offset(), "unknown field")
+                    skip_as(model, c, mut p, opts, silent, mut errors, STEP_MISMATCH)
+                } else {
+                    skip_as(model, c, mut p, opts, silent, mut errors, STEP_OK)
+                }
+            },
+        }
+        let _ = c.path.try_pop()
+        if step == STEP_SYNTAX { return STEP_SYNTAX }
+        if step == STEP_MISMATCH {
+            let name = try { std.json.key_str(c.key_buf.view_range(mark, key_end))? } catch { _ => "" }
+            failed.insert(name, (first_error, errors.len()))
+        }
+        c.key_buf.truncate(mark)
+    }
+    let ok = failed.len() == 0u64
+    for i in 0..n {
+        if !fields[i].is_optional && (c.bitset_words[bits + i / 64u64] >> (i % 64u64)) & 1u64 == 0u64 {
+            ok = false
+            if !silent {
+                c.path.push(.Field { node: id.at, field: i.to_u32() })
+                push_err(model, c, opts, silent, mut errors, start, "missing")
+                let _ = c.path.try_pop()
+            }
+        }
+    }
+    c.bitset_words.truncate(bits)
+    if ok { STEP_OK } else { STEP_MISMATCH }
+}
+
+fn check_array(
+    model: Model,
+    id: TypeId,
+    mut c: Checker,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    depth: u64,
+    silent: bool,
+    mut errors: Vec<CheckError>,
+) -> u8 {
+    let start = p.offset()
+    if depth >= opts.max_depth {
+        push_err(model, c, opts, silent, mut errors, start, "nested deeper than ${opts.max_depth} levels")
+        return skip_as(model, c, mut p, opts, silent, mut errors, STEP_MISMATCH)
+    }
+    let _ = try { p.enter_array()? } catch { b => {
+        push_bad(model, c, opts, silent, mut errors, b)
+        return STEP_SYNTAX
+    } }
+    let ok = true
+    let i: u64 = 0
+    while true {
+        let next = try { p.next_elem_kind()? } catch { b => {
+            push_bad(model, c, opts, silent, mut errors, b)
+            return STEP_SYNTAX
+        } }
+        if next is .None { break }
+        let want: Option<TypeId> = match model.nodes[id.at.to_u64()] {
+            .Array { element } => .Some(element),
+            .Tuple { items, rest, .. } => if i < items.len() { .Some(items[i]) } else { rest },
+            _ => .None,
+        }
+        c.path.push(.Index { at: i })
+        let step: u8 = match want {
+            .Some(t) => check_node_impl(model, t, mut c, mut p, opts, depth + 1u64, 0u64, silent, false, mut errors),
+            .None => {
+                push_err(model, c, opts, silent, mut errors, p.offset(), "one item too many")
+                skip_as(model, c, mut p, opts, silent, mut errors, STEP_MISMATCH)
+            },
+        }
+        let _ = c.path.try_pop()
+        if step == STEP_SYNTAX { return STEP_SYNTAX }
+        if step == STEP_MISMATCH { ok = false }
+        i += 1u64
+    }
+    if model.nodes[id.at.to_u64()] is .Tuple { required, .. } {
+        if i < required.to_u64() {
+            push_err(model, c, opts, silent, mut errors, start, "expected at least ${required} items, got ${i}")
+            ok = false
+        }
+    }
+    if ok { STEP_OK } else { STEP_MISMATCH }
+}
+
+/// False only if no value of `kind` can match the type.
+fn takes_kind(model: Model, id: TypeId, kind: std.json.Kind, depth: u64) -> bool {
+    let at = id.at.to_u64()
+    if at >= model.nodes.len() || depth > 16u64 { return true }
+    match model.nodes[at] {
+        .Any => true,
+        .Never => false,
+        .Null => kind is .Null,
+        .Bool | .BoolLiteral { .. } => kind is .Bool,
+        .Number | .NumberLiteral { .. } => kind is .Number,
+        .Text | .TextLiteral { .. } => kind is .Str,
+        .NonPrimitive => (kind is .Object) || (kind is .Array),
+        .NonNull => !(kind is .Null),
+        .Object { .. } => kind is .Object,
+        .Array { .. } | .Tuple { .. } => kind is .Array,
+        .Union { members, .. } => {
+            for m in members {
+                if takes_kind(model, m, kind, depth + 1u64) { return true }
+            }
+            false
+        },
+        .Intersection { members } => {
+            for m in members {
+                if !takes_kind(model, m, kind, depth + 1u64) { return false }
+            }
+            true
+        },
+    }
+}
+
+/// A short text for a type, used after "expected".
+fn describe(model: Model, id: TypeId, depth: u64) -> str {
+    let at = id.at.to_u64()
+    if at >= model.nodes.len() || depth > 3u64 { return "..." }
+    match model.nodes[at] {
+        .Any => "any value",
+        .Never => "never",
+        .Null => "null",
+        .Bool => "boolean",
+        .Number => "number",
+        .Text => "string",
+        .NonPrimitive | .Object { .. } => "object",
+        .NonNull => "non-null value",
+        .BoolLiteral { value } => "${value}",
+        .NumberLiteral { value } => number_text(value),
+        .TextLiteral { value } => {
+            let out: std.bytes.Bytes = std.bytes.Bytes.new()
+            out.push_byte('"')
+            let vb: [u8] = value
+            push_escaped_preview(mut out, vb, MAX_PREVIEW_CHARS)
+            out.push_byte('"')
+            out.into_str_lossy()
+        },
+        .Array { .. } | .Tuple { .. } => "array",
+        .Intersection { members } => if members.len() == 1u64 { describe(model, members[0], depth + 1u64) } else { "object" },
+        .Union { members, .. } => {
+            let parts: Vec<str> = []
+            for m in members {
+                let text = describe(model, m, depth + 1u64)
+                if text != "never" && !parts.contains(text) { parts.push(text) }
+            }
+            let out: std.bytes.Bytes = std.bytes.Bytes.new()
+            for i in 0..parts.len() {
+                if i == 8u64 {
+                    out.push_str(" or ${parts.len() - i} more")
+                    break
+                }
+                if i > 0u64 { out.push_str(" | ") }
+                out.push_str(parts[i])
+            }
+            out.into_str_lossy()
+        },
+    }
+}
+
+/// The object type that a type stands for.
+fn object_of(model: Model, id: TypeId) -> Option<TypeId> {
+    let cur = id
+    for _ in 0u64..32u64 {
+        let at = cur.at.to_u64()
+        if at >= model.nodes.len() { return .None }
+        match model.nodes[at] {
+            .Object { .. } => return .Some(cur),
+            .Union { members, .. } => {
+                if members.len() != 1u64 { return .None }
+                cur = members[0]
+            },
+            .Intersection { members } => {
+                if members.len() != 1u64 { return .None }
+                cur = members[0]
+            },
+            _ => return .None,
+        }
+    }
+    .None
+}
+
+/// The text that a member of a tagged union wants in the field `tag`.
+fn tag_text(model: Model, id: TypeId, tag: str) -> Option<str> {
+    let .Some(object) = object_of(model, id) else { return .None }
+    let .Object { fields, .. } = model.nodes[object.at.to_u64()] else { return .None }
+    for f in fields {
+        if f.name == tag {
+            let cur = f.type
+            for _ in 0u64..32u64 {
+                let at = cur.at.to_u64()
+                if at >= model.nodes.len() { return .None }
+                match model.nodes[at] {
+                    .TextLiteral { value } => return .Some(value.clone()),
+                    .Union { members, .. } => {
+                        if members.len() != 1u64 { return .None }
+                        cur = members[0]
+                    },
+                    _ => return .None,
+                }
+            }
+        }
+    }
+    .None
+}
+
+fn check_union(
+    model: Model,
+    id: TypeId,
+    mut c: Checker,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    depth: u64,
+    type_depth: u64,
+    silent: bool,
+    lenient: bool,
+    mut errors: Vec<CheckError>,
+    kind: std.json.Kind,
+) -> u8 {
+    let start = p.offset()
+    let .Union { members, tag } = model.nodes[id.at.to_u64()] else { return STEP_MISMATCH }
+    let only: Option<TypeId> = .None
+    let count: u64 = 0
+    for m in members {
+        if takes_kind(model, m, kind, 0u64) {
+            count += 1u64
+            only = .Some(m)
+        }
+    }
+    if count == 1u64 {
+        if only is .Some(m) {
+            // `"a" | null` got `"b"`: name both, not only the one that comes closest.
+            let is_literal = match model.nodes[m.at.to_u64()] {
+                .TextLiteral { .. } | .NumberLiteral { .. } | .BoolLiteral { .. } => members.len() > 1u64,
+                _ => false,
+            }
+            if !is_literal {
+                return check_node_impl(model, m, mut c, mut p, opts, depth, type_depth + 1u64, silent, lenient, mut errors)
+            }
+        }
+    }
+    if count > 1u64 && (kind is .Object) {
+        if tag is .Some(name) {
+            let look = p
+            let got: Option<str> = .None
+            let got_at: u64 = start
+            let _ = try {
+                look.enter_object()?
+                while true {
+                    let .Some(raw) = look.next_field_key()? else { break }
+                    if raw_matches_str(raw, name) {
+                        got_at = look.offset()
+                        if look.peek_kind()? is .Str {
+                            got = .Some(look.read_str()?)
+                        } else {
+                            got = .None
+                            look.skip_value()?
+                        }
+                    } else {
+                        look.skip_value()?
+                    }
+                }
+            } catch { b => {
+                push_bad(model, c, opts, silent, mut errors, b)
+                return STEP_SYNTAX
+            } }
+            let wanted: Vec<str> = []
+            for m in members {
+                if tag_text(model, m, name) is .Some(text) {
+                    if got is .Some(g) {
+                        if g == text {
+                            return check_node_impl(
+                                model, m, mut c, mut p, opts, depth, type_depth + 1u64, silent, lenient, mut errors,
+                            )
+                        }
+                    }
+                    let shown: std.bytes.Bytes = std.bytes.Bytes.new()
+                    let tb: [u8] = text
+                    push_escaped_preview(mut shown, tb, MAX_PREVIEW_CHARS)
+                    wanted.push("\"${shown.into_str_lossy()}\"")
+                }
+            }
+            if !silent {
+                let mark = c.key_buf.len()
+                let nb: [u8] = name
+                // The path takes raw JSON keys, so a name with a quote or backslash is escaped first.
+                let quoted = std.json.encode(name)
+                let qb: [u8] = quoted
+                if qb.len() >= 2u64 { c.key_buf.push_bytes(qb[1u64..qb.len() - 1u64]) } else { c.key_buf.push_bytes(nb) }
+                c.path.push(.KeySpan { lo: mark, hi: c.key_buf.len() })
+                let list: std.bytes.Bytes = std.bytes.Bytes.new()
+                for i in 0..wanted.len() {
+                    if i == 8u64 {
+                        list.push_str(" or ${wanted.len() - i} more")
+                        break
+                    }
+                    if i > 0u64 { list.push_str(" | ") }
+                    list.push_str(wanted[i])
+                }
+                push_err(model, c, opts, silent, mut errors, got_at, "expected ${list.into_str_lossy()}")
+                let _ = c.path.try_pop()
+                c.key_buf.truncate(mark)
+            }
+            return skip_as(model, c, mut p, opts, silent, mut errors, STEP_MISMATCH)
+        }
+    }
+    if count > 0u64 {
+        c.probing += 1u64
+        let result: u8 = STEP_MISMATCH
+        for m in members {
+            if !takes_kind(model, m, kind, 0u64) { continue }
+            let attempt = p
+            let step = check_node_impl(
+                model, m, mut c, mut attempt, opts, depth, type_depth + 1u64, true, lenient, mut errors,
+            )
+            if step == STEP_MISMATCH { continue }
+            result = step
+            break
+        }
+        c.probing -= 1u64
+        if result == STEP_OK { return skip_as(model, c, mut p, opts, silent, mut errors, STEP_OK) }
+        if (kind is .Object) || (kind is .Array) || result == STEP_SYNTAX {
+            // A syntax error is found again, and reported, by the skip.
+            let before = errors.len()
+            let step = skip_as(model, c, mut p, opts, silent, mut errors, STEP_MISMATCH)
+            if step == STEP_MISMATCH && errors.len() == before {
+                push_err(model, c, opts, silent, mut errors, start, "matches none of ${count} types")
+            }
+            return step
+        }
+    }
+    let expected = if silent { "" } else { describe(model, id, 0u64) }
+    step_from_syn(fail_mismatch(model, c, mut p, opts, silent, mut errors, expected, kind, start))
+}
+
+/// True if a type names the field, or allows any field.
+fn knows_key(model: Model, id: TypeId, raw: [u8], depth: u64) -> bool {
+    let at = id.at.to_u64()
+    if at >= model.nodes.len() || depth > 16u64 { return true }
+    match model.nodes[at] {
+        .Object { fields, rest } => (rest is .Some(_)) || (find_field(fields.view_of(), raw, 0u64) is .Some(_)),
+        .Union { members, .. } | .Intersection { members } => {
+            for m in members {
+                if knows_key(model, m, raw, depth + 1u64) { return true }
+            }
+            false
+        },
+        .Any | .NonNull | .NonPrimitive => true,
+        _ => false,
+    }
+}
+
+fn check_intersection(
+    model: Model,
+    id: TypeId,
+    mut c: Checker,
+    mut p: std.json.Pull,
+    opts: CheckOptions,
+    depth: u64,
+    type_depth: u64,
+    silent: bool,
+    lenient: bool,
+    mut errors: Vec<CheckError>,
+    kind: std.json.Kind,
+) -> u8 {
+    let .Intersection { members } = model.nodes[id.at.to_u64()] else { return STEP_MISMATCH }
+    if members.len() == 0u64 { return skip_as(model, c, mut p, opts, silent, mut errors, STEP_OK) }
+    c.probing += 1u64
+    let result: u8 = STEP_OK
+    let inner = lenient || members.len() > 1u64
+    for m in members {
+        let attempt = p
+        let step = check_node_impl(
+            model, m, mut c, mut attempt, opts, depth, type_depth + 1u64, silent, inner, mut errors,
+        )
+        if step != STEP_OK {
+            result = step
+            break
+        }
+    }
+    c.probing -= 1u64
+    if result == STEP_SYNTAX { return STEP_SYNTAX }
+    if result == STEP_OK && opts.strict && !lenient && members.len() > 1u64 && (kind is .Object) {
+        if has_unknown_field(model, id, mut c, p, opts, silent, mut errors) { result = STEP_MISMATCH }
+    }
+    skip_as(model, c, mut p, opts, silent, mut errors, result)
+}
+
+/// Reports the fields that no member of an intersection knows. The value was already read once without errors.
+fn has_unknown_field(
+    model: Model, id: TypeId, mut c: Checker, p: std.json.Pull, opts: CheckOptions, silent: bool, mut errors: Vec<CheckError>,
+) -> bool {
+    let look = p
+    let found = false
+    let mark = c.key_buf.len()
+    let _ = try {
+        look.enter_object()?
+        while true {
+            let .Some(raw) = look.next_field_key()? else { break }
+            if !knows_key(model, id, raw, 0u64) {
+                found = true
+                c.key_buf.truncate(mark)
+                c.key_buf.push_bytes(raw)
+                c.path.push(.KeySpan { lo: mark, hi: c.key_buf.len() })
+                push_err(model, c, opts, silent, mut errors, look.offset(), "unknown field")
+                let _ = c.path.try_pop()
+            }
+            look.skip_value()?
+        }
+    } catch { _ => () }
+    c.key_buf.truncate(mark)
+    found
+}
