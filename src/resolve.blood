@@ -1,0 +1,362 @@
+namespace bloodtype
+
+pub const MAX_SOURCE_BYTES: u64 = 67108864
+
+/// Failure when loading or lowering a TypeScript type.
+pub enum LoadError {
+    /// Entry file or imported file could not be read (missing, non-regular, or I/O failure).
+    Io { message: str, file: str, line: u32, column: u32 },
+    /// Syntax error, unsupported construct, invalid export/import, or expansion limit.
+    Unsupported { refusal: Refusal },
+}
+
+/// Reads a single regular TypeScript file through `std.sys.Fs`, bounded to `MAX_SOURCE_BYTES`.
+pub fn read_type_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, MAX_SOURCE_BYTES)?
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+/// Top-level local declaration indexed by name in a module.
+pub enum LocalDecl {
+    /// One or more `interface Name { ... }` declarations (merged per TypeScript rules).
+    Interfaces { nodes: Vec<lava.NodeId> },
+    TypeAlias { node: lava.NodeId },
+    Enum { node: lava.NodeId },
+    /// A declaration form that is refused if the requested type reaches it.
+    Refused { kind: str, node: lava.NodeId },
+}
+
+/// Owned parsed representation of one TypeScript source file.
+pub struct ParsedModule {
+    pub id: u32,
+    pub path: str,
+    pub source: Vec<u8>,
+    pub line_starts: Vec<u32>,
+    pub nodes: Vec<lava.Node>,
+    pub lists: Vec<lava.NodeId>,
+    pub escaped_texts: Map<u32, str>,
+    pub module_record: lava.ModuleRecord,
+    pub decls: Map<str, LocalDecl>,
+    pub dup_decls: Map<str, lava.NodeId>,
+}
+
+/// Builds 0-based byte offsets of each line start, treating `\r\n`, `\n`, and `\r` as line breaks.
+pub fn build_line_starts(source: [u8]) -> Vec<u32> {
+    let starts: Vec<u32> = [0u32]
+    let n = source.len()
+    let i: u64 = 0
+    while i < n {
+        let b = source[i]
+        if b == 13u8 {
+            if i + 1 < n && source[i + 1] == 10u8 {
+                i += 2
+            } else {
+                i += 1
+            }
+            if i <= std.u32.MAX.to_u64() { starts.push(i.to_u32()) }
+        } else if b == 10u8 {
+            i += 1
+            if i <= std.u32.MAX.to_u64() { starts.push(i.to_u32()) }
+        } else {
+            i += 1
+        }
+    }
+    starts
+}
+
+/// Converts a 0-based byte offset into 1-based `(line, column)`.
+pub fn offset_to_line_col(starts: [u32], offset: u32) -> (u32, u32) {
+    if starts.len() == 0 { return (1u32, 1u32) }
+    let lo: u64 = 0
+    let hi: u64 = starts.len()
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2
+        if starts[mid] <= offset {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    let line_start = starts[lo]
+    let col = if offset >= line_start { offset - line_start + 1 } else { 1u32 }
+    (lo.to_u32() + 1, col)
+}
+
+/// Strips a leading UTF-8 BOM (`EF BB BF`) if present.
+priv fn strip_bom(move raw: Vec<u8>) -> Vec<u8> {
+    if raw.len() >= 3 && raw[0] == 239u8 && raw[1] == 187u8 && raw[2] == 191u8 {
+        let out: Vec<u8> = Vec.with_capacity(raw.len() - 3)
+        out.push_bytes(raw[3..])
+        return out
+    }
+    raw
+}
+
+priv fn dialect_for_path(path: str) -> lava.Dialect {
+    if path.ends_with(".d.ts") || path.ends_with(".d.mts") || path.ends_with(".d.cts") {
+        .Declarations
+    } else {
+        .TypeScript
+    }
+}
+
+/// Bounds-checked node lookup. Returns a `Skipped` node if out of bounds.
+pub fn ParsedModule.node(m: ParsedModule, id: lava.NodeId) -> lava.Node {
+    let idx = id.index()
+    if idx < m.nodes.len() {
+        m.nodes[idx]
+    } else {
+        lava.Node { start: 0u32, end: 0u32, data: .Skipped }
+    }
+}
+
+/// Bounds-checked list lookup.
+pub fn ParsedModule.list(m: ParsedModule, id: lava.ListId) -> [lava.NodeId] from { m } {
+    let idx = id.index()
+    if idx >= m.lists.len() { return m.lists[0..0] }
+    let len = m.lists[idx].index()
+    let from = idx + 1
+    if from > m.lists.len() || len > m.lists.len() - from { return m.lists[0..0] }
+    m.lists[from..from + len]
+}
+
+/// Returns the decoded text of a name, identifier, or string literal node.
+pub fn ParsedModule.text(m: ParsedModule, id: lava.NodeId) -> str {
+    let idx = id.index()
+    if idx >= m.nodes.len() { return "" }
+    if m.escaped_texts.get_cloned(idx.to_u32()) is .Some(s) { return s }
+    let n = m.nodes[idx]
+    let start = n.start.to_u64()
+    let end = n.end.to_u64()
+    if start > end || end > m.source.len() { return "" }
+    match n.data {
+        .String { .. } => {
+            if end >= start + 2 {
+                std.text.from_utf8_lossy(m.source[start + 1..end - 1])
+            } else {
+                ""
+            }
+        },
+        .PrivateName { .. } => {
+            if end >= start + 1 {
+                std.text.from_utf8_lossy(m.source[start + 1..end])
+            } else {
+                ""
+            }
+        },
+        _ => std.text.from_utf8_lossy(m.source[start..end]),
+    }
+}
+
+pub fn ParsedModule.loc(m: ParsedModule, offset: u32) -> (u32, u32) {
+    offset_to_line_col(m.line_starts.view_of(), offset)
+}
+
+pub fn ParsedModule.refusal_at(m: ParsedModule, offset: u32, message: str) -> Refusal {
+    let (line, column) = m.loc(offset)
+    Refusal { message: message.clone(), file: m.path.clone(), line, column }
+}
+
+pub fn ParsedModule.refusal(m: ParsedModule, id: lava.NodeId, message: str) -> Refusal {
+    let n = m.node(id)
+    m.refusal_at(n.start, message)
+}
+
+/// Parses a single TypeScript file into a `ParsedModule`.
+pub fn parse_module(id: u32, path: str, move raw_source: Vec<u8>) -> ParsedModule fails { Refusal } {
+    let source = strip_bom(move raw_source)
+    if source.len() > MAX_SOURCE_BYTES || source.len() > std.u32.MAX.to_u64() {
+        fail Refusal { message: "source file exceeds maximum size", file: path.clone(), line: 1u32, column: 1u32 }
+    }
+    let line_starts = build_line_starts(source.view_of())
+    let opts = lava.Options {
+        goal: .Module,
+        dialect: dialect_for_path(path),
+        has_jsx: path.ends_with(".tsx"),
+    }
+    let tree = try {
+        lava.parse(source.view_of(), opts)?
+    } catch {
+        err => {
+            let (line, column) = offset_to_line_col(line_starts.view_of(), err.at)
+            fail Refusal {
+                message: "syntax error: ${err.message(source.view_of())}",
+                file: path.clone(),
+                line,
+                column,
+            }
+        },
+    }
+    let raw_nodes = tree.nodes()
+    let nodes: Vec<lava.Node> = Vec.with_capacity(raw_nodes.len())
+    let escaped_texts: Map<u32, str> = Map.new()
+    for i in 0..raw_nodes.len() {
+        let nd = raw_nodes[i]
+        nodes.push(nd)
+        let needs_text = match nd.data {
+            .String { has_escape } | .Reference { has_escape, .. } | .Binding { has_escape }
+            | .Name { has_escape } | .TypeName { has_escape } | .PrivateName { has_escape }
+            | .Label { has_escape } => has_escape,
+            .TemplateElement { .. } => true,
+            _ => false,
+        }
+        if needs_text {
+            let nid: lava.NodeId = std.arena.Ordinal.of(i)
+            if tree.text(nid) is .Some(bytes) {
+                escaped_texts.insert(i.to_u32(), std.text.from_utf8_lossy(bytes))
+            }
+        }
+    }
+    let raw_lists = tree.lists()
+    let lists: Vec<lava.NodeId> = Vec.with_capacity(raw_lists.len())
+    for item in raw_lists { lists.push(item) }
+    let module_record = tree.module_record()
+    let m = ParsedModule {
+        id,
+        path: path.clone(),
+        source,
+        line_starts,
+        nodes,
+        lists,
+        escaped_texts,
+        module_record,
+        decls: Map.new(),
+        dup_decls: Map.new(),
+    }
+    index_module_decls(mut m)
+    m
+}
+
+priv fn unwrap_decl(m: ParsedModule, id: lava.NodeId) -> lava.NodeId {
+    let cur = id
+    let steps: u32 = 0
+    while steps < 32u32 {
+        steps += 1
+        match m.node(cur).data {
+            .ExportDeclaration { declaration } => cur = declaration,
+            .Decorated { item, .. } | .Modified { item, .. } => cur = item,
+            _ => return cur,
+        }
+    }
+    cur
+}
+
+priv fn root_qualified_name(m: ParsedModule, id: lava.NodeId) -> lava.NodeId {
+    let cur = id
+    let steps: u32 = 0
+    while steps < 64u32 {
+        steps += 1
+        if m.node(cur).data is .QualifiedName { left, .. } {
+            cur = left
+        } else {
+            return cur
+        }
+    }
+    cur
+}
+
+priv fn record_type_decl(mut m: ParsedModule, name: str, move decl: LocalDecl, id: lava.NodeId) {
+    if m.decls.contains(name) {
+        let is_iface_merge = match decl {
+            .Interfaces { .. } => {
+                if m.decls.get_view(name) is .Some(existing) {
+                    existing is .Interfaces { .. }
+                } else {
+                    false
+                }
+            },
+            _ => false,
+        }
+        if is_iface_merge {
+            if m.decls.remove(name) is .Some(.Interfaces { nodes }) {
+                nodes.push(id)
+                m.decls.insert(name.clone(), .Interfaces { nodes })
+            }
+            return
+        }
+        // A value-only refused decl (function/variable) does not conflict with a type decl.
+        let is_value_only = if m.decls.get_view(name) is .Some(existing) {
+            existing is .Refused { kind, .. } && (kind == "function" || kind == "value declaration")
+        } else {
+            false
+        }
+        if is_value_only {
+            m.decls.insert(name.clone(), move decl)
+            return
+        }
+        if !m.dup_decls.contains(name) {
+            m.dup_decls.insert(name.clone(), id)
+        }
+        return
+    }
+    m.decls.insert(name.clone(), move decl)
+}
+
+priv fn record_value_refused(mut m: ParsedModule, name: str, kind: str, id: lava.NodeId) {
+    if !m.decls.contains(name) {
+        m.decls.insert(name.clone(), .Refused { kind: kind.clone(), node: id })
+    }
+}
+
+priv fn index_module_decls(mut m: ParsedModule) {
+    if m.nodes.len() == 0 { return }
+    let root_id: lava.NodeId = std.arena.Ordinal.of(m.nodes.len() - 1)
+    let .Program { body, .. } = m.node(root_id).data else { return }
+    let stmts: Vec<lava.NodeId> = []
+    for s in m.list(body) { stmts.push(s) }
+    for stmt in stmts {
+        let target = if m.node(stmt).data is .ExportDefault { value } {
+            unwrap_decl(m, value)
+        } else {
+            unwrap_decl(m, stmt)
+        }
+        match m.node(target).data {
+            .Interface { name, .. } => {
+                let n = m.text(name)
+                record_type_decl(mut m, n, .Interfaces { nodes: [target] }, target)
+            },
+            .TypeAlias { name, .. } => {
+                let n = m.text(name)
+                record_type_decl(mut m, n, .TypeAlias { node: target }, target)
+            },
+            .Enum { name, .. } => {
+                let n = m.text(name)
+                record_type_decl(mut m, n, .Enum { node: target }, target)
+            },
+            .ClassDeclaration { name: .Some(name), .. } => {
+                let n = m.text(name)
+                record_type_decl(mut m, n, .Refused { kind: "class", node: target }, target)
+            },
+            .Namespace { name, .. } => {
+                let root_name = root_qualified_name(m, name)
+                if m.node(root_name).data is .Binding { .. } | .Name { .. } {
+                    let n = m.text(root_name)
+                    record_type_decl(mut m, n, .Refused { kind: "namespace", node: target }, target)
+                }
+            },
+            .ImportEquals { local, .. } => {
+                let n = m.text(local)
+                record_type_decl(mut m, n, .Refused { kind: "import =", node: target }, target)
+            },
+            .FunctionDeclaration { name: .Some(name), .. }
+            | .FunctionOverload { name: .Some(name), .. } => {
+                let n = m.text(name)
+                record_value_refused(mut m, n, "function", target)
+            },
+            .Variables { declarators, .. } => {
+                let decl_list: Vec<lava.NodeId> = []
+                for d in m.list(declarators) { decl_list.push(d) }
+                for d in decl_list {
+                    if m.node(d).data is .Declarator { target: pat, .. } {
+                        let pat_id = if m.node(pat).data is .Typed { target: inner, .. } { inner } else { pat }
+                        if m.node(pat_id).data is .Binding { .. } {
+                            let n = m.text(pat_id)
+                            record_value_refused(mut m, n, "value declaration", target)
+                        }
+                    }
+                }
+            },
+            _ => (),
+        }
+    }
+}

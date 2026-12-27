@@ -1,0 +1,60 @@
+namespace bloodtype
+
+test "read_type_file via MemFs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("a.ts", b"interface T { a: string }".to_vec())?
+        let got = read_type_file("a.ts")?
+        assert std.bytes.eq(got.view_of(), b"interface T { a: string }")
+    }
+}
+
+test "line and column calculation" {
+    let src = b"line1\nline2\r\nline3\rline4"
+    let starts = build_line_starts(src)
+    assert starts.len() == 4
+    let (l1, c1) = offset_to_line_col(starts.view_of(), 0u32)
+    assert l1 == 1 && c1 == 1
+    let (l2, c2) = offset_to_line_col(starts.view_of(), 6u32)
+    assert l2 == 2 && c2 == 1
+    let (l3, c3) = offset_to_line_col(starts.view_of(), 13u32)
+    assert l3 == 3 && c3 == 1
+    let (l4, c4) = offset_to_line_col(starts.view_of(), 20u32)
+    assert l4 == 4 && c4 == 2
+}
+
+test "parse_module indexes declarations and merges interfaces" {
+    let src = b"interface T { a: string }\ninterface T { b: number }\ntype U = \"\\u0061b\"\n"
+    let m = parse_module(0u32, "a.ts", src.to_vec())?
+    assert m.decls.contains("T")
+    assert m.decls.contains("U")
+    assert !m.dup_decls.contains("T")
+    let count: u64 = match m.decls.get_view("T") {
+        .Some(.Interfaces { nodes }) => nodes.len(),
+        _ => 0u64,
+    }
+    assert count == 2
+    let lit_text: str = match m.decls.get_view("U") {
+        .Some(.TypeAlias { node }) => match m.node(node).data {
+            .TypeAlias { type: ty, .. } => m.text(ty),
+            _ => "",
+        },
+        _ => "",
+    }
+    assert lit_text == "ab"
+}
+
+test "parse_module strips BOM and reports syntax error line" {
+    let bom_src: Vec<u8> = [239u8, 187u8, 191u8]
+    bom_src.push_bytes(b"type T = string")
+    let m = parse_module(0u32, "bom.ts", move bom_src)?
+    assert m.decls.contains("T")
+
+    let bad = b"type A = string\ntype B = {"
+    let got_line: u32 = try {
+        let _ = parse_module(0u32, "bad.ts", bad.to_vec())?
+        0u32
+    } catch {
+        Refusal { line, .. } => line,
+    }
+    assert got_line == 2u32
+}
